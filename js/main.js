@@ -98,7 +98,9 @@ class Main {
     App.net.onMessage = (connId, msg) => {
       App.session?.onAnyMessage(connId);
       if (msg && msg.k === 'join') {
-        if (msg.role === 'spectator' && !App.session.canSpectatorJoin()) {
+        // App.session só existe após "Abrir mesa": sem a guarda, todo espectador
+        // que entrasse antes disso era recusado com "limite de 4 espectadores"
+        if (msg.role === 'spectator' && App.session && !App.session.canSpectatorJoin()) {
           App.net.send(connId, { k: 'action.reject', reason: 'limite de 4 espectadores' });
           setTimeout(() => App.net.drop(connId), 300);
           return;
@@ -120,6 +122,9 @@ class Main {
   }
 
   openTable() {
+    // guarda: reabrir "Links da sala" e clicar "Abrir mesa" de novo não pode
+    // duplicar listeners de ponteiro/loops de renderização
+    if (App.render) { document.querySelectorAll('.overlay').forEach(o => o.remove()); return; }
     document.querySelectorAll('.overlay').forEach(o => o.remove());
     App.render = new Render();
     App.walls = new Walls();
@@ -152,7 +157,6 @@ class Main {
     if (App.util.isTouch()) {
       App.ui.toast('No tablet, evite minimizar ou bloquear a tela durante a sessão — a mesa cai se a aba fechar.', 'warn', 7000);
     }
-    if (App.state.campaign.settings.backupOn) storage.chooseBackupFolderSilent?.();
     // drop de token da biblioteca no canvas
     App.render.canvas.addEventListener('dragover', (e) => e.preventDefault());
     App.render.canvas.addEventListener('drop', (e) => {
@@ -238,15 +242,14 @@ class Main {
 
   buildPlayerTable() {
     App.ui.buildTable();
-    App.ui._tableBuilt = true;
     // barra de ferramentas mínima do jogador
     const bar = util.el('div', { class: 'toolbar player-tools' });
-    const mk = (tool, label, title) => util.el('button', { class: `tbtn ${App.input.tool === tool ? 'active' : ''}`, title, onclick: () => { App.input.tool = tool; bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active')); bar.querySelector(`[data-t="${tool}"]`)?.classList.add('active'); if (tool.startsWith('tpl')) App.ui._onTab('tpl'); } }, label);
+    const mk = (tool, label, title) => util.el('button', { class: `tbtn ${App.input.tool === tool ? 'active' : ''}`, 'data-t': tool, title, onclick: () => { App.input.tool = tool; bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active')); bar.querySelector(`[data-t="${tool}"]`)?.classList.add('active'); if (tool.startsWith('tpl')) App.ui._onTab('tpl'); } }, label);
     bar.append(
       mk('select', '⬚', 'Selecionar / mover'),
       mk('pan', '✥', 'Mover mapa'),
       mk('ruler', '📏', 'Régua (G alterna vértice/centro)'),
-      util.el('button', { class: 'tbtn', 'data-t': 'tpl', title: 'Gabaritos de área', onclick: (e) => { App.input.tool = 'tpl-circle'; bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active')); e.target.classList.add('active'); document.querySelector('[data-tab="tpl"]')?.click(); } }, '◎'),
+      mk('tpl-circle', '◎', 'Gabaritos de área'),
     );
     document.getElementById('ui').appendChild(bar);
     // ferramentas por aba

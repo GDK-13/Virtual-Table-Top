@@ -14,6 +14,8 @@ export class Clock {
     // cliente
     this._offset = 0;        // serverTime - localTime (aprox.)
     this._rtt = null;
+    this._baseMs = 0;        // tempo de jogo recebido do mestre
+    this._localStart = 0;   // performance.now() quando o relógio estava rodando
     this._timer = setInterval(() => this._tick(), 500);
     this._zeroWarned = false;
     this._lastState = null;
@@ -78,6 +80,9 @@ export class Clock {
     this._lastState = msg;
     this.running = msg.running;
     this.elapsedMs = msg.elapsedMs;
+    // extrapolação local: sem isso o relógio do jogador congela entre ações do mestre
+    this._baseMs = msg.elapsedMs || 0;
+    this._localStart = msg.running ? performance.now() : 0;
     this.breakActive = msg.breakActive;
     this.breakEndAt = msg.breakEndAt;
     this.breakCountdown = msg.breakCountdown;
@@ -120,6 +125,6 @@ export class Clock {
       return 'pausa';
     }
     if (this.isHost) return formatClock(this.elapsed());
-    return formatClock(this.elapsedMs || 0);
+    return formatClock(this._baseMs + (this._localStart ? performance.now() - this._localStart : 0));
   }
 }

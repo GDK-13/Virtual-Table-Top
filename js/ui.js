@@ -117,7 +117,10 @@ export class UI {
       el('div', { class: 'row' }, el('input', { class: 'inp grow', readonly: true, value: watch }), el('button', { class: 'btn', onclick: (e) => copy(watch, e.target) }, 'Copiar')),
       manual ? el('p', { class: 'hint warn-text' }, 'Modo sem broker: gere um código para cada jogador no painel "Testar conexão" durante a mesa.') : null,
     );
-    this.modal('Sala pronta', body, [el('button', { class: 'btn primary', onclick: () => App.main.openTable() }, 'Abrir mesa')]);
+    const openAction = App.render
+      ? el('button', { class: 'btn primary', onclick: () => document.querySelectorAll('.overlay').forEach(o => o.remove()) }, 'Continuar')
+      : el('button', { class: 'btn primary', onclick: () => App.main.openTable() }, 'Abrir mesa');
+    this.modal('Sala pronta', body, [openAction]);
   }
 
   // ================= tela de entrada do jogador =================
@@ -449,7 +452,7 @@ export class UI {
         e.preventDefault();
         this.ctx(e.clientX, e.clientY,
           [['Editar', async () => { const n = await this.promptText('Nome', item.name); if (n) { item.name = n; App.state.markDirty(); this.refreshTokensLib(); } }],
-           ['Mover para pasta…', () => this.moveLibItem(item)],
+           ['Mover para pasta…', () => this.moveLibItem(item, e.clientX + 120, e.clientY)],
            ['Excluir', async () => { if (await this.confirm(`Excluir "${item.name}" da biblioteca?`)) { App.tokens.libDeleteItem(item.id); this.refreshTokensLib(); } }]]);
       });
       grid.appendChild(card);
@@ -471,12 +474,11 @@ export class UI {
       c.addEventListener('dragover', (e) => e.preventDefault());
     });
   }
-  moveLibItem(item) {
+  moveLibItem(item, x = 120, y = 120) {
     const lib = App.state.campaign.tokenLib;
     const menu = lib.folders.map(f => [f.name, () => { item.folderId = f.id; App.state.markDirty(); this.refreshTokensLib(); }]);
     menu.push(['(sem pasta)', () => { item.folderId = null; App.state.markDirty(); this.refreshTokensLib(); }]);
-    const r = event && event.target ? event.target.getBoundingClientRect() : { x: 100, y: 100 };
-    this.ctx(r.x, r.y, menu);
+    this.ctx(x, y, menu);
   }
 
   // ================= diálogo de token =================
@@ -653,9 +655,7 @@ export class UI {
         if (token) { App.state.hostUpdateTokens([t]); }
         else if (atPos) {
           const { newToken } = await import('./tokens.js');
-          const nt = newToken(atPos.x, atPos.y, t);
-          App.state.scene().tokens.push(nt);
-          App.state.markDirty(); App.state.broadcastToken(nt);
+          App.state.hostAddToken(newToken(atPos.x, atPos.y, t)); // push + broadcast + invalida névoa
         } else {
           App.tokens.libAddItem({ name: t.name, img: t.img, size: t.size, vision: t.vision, folderId: App.tokens.libFolder });
         }
@@ -763,20 +763,23 @@ export class UI {
     const title = el('input', { class: 'inp', value: h.name });
     const caption = el('input', { class: 'inp', placeholder: 'Legenda (opcional)' });
     const targets = new Set();
+    const all = el('input', { type: 'checkbox', checked: true });
     const boxes = [...App.state.participants.entries()].filter(([, p]) => p.role === 'player').map(([connId, p]) => {
       const c = el('input', { type: 'checkbox' });
-      c.addEventListener('change', () => c.checked ? targets.add(connId) : targets.delete(connId));
+      c.addEventListener('change', () => { if (c.checked) { all.checked = false; targets.add(connId); } else targets.delete(connId); });
       return el('label', { class: 'chk' }, c, ' ' + p.name);
     });
+    all.addEventListener('change', () => { if (all.checked) { targets.clear(); boxes.forEach(b => { b.querySelector('input').checked = false; }); } });
     this.modal(`Mostrar: ${h.name}`, el('div', { class: 'col' },
       el('label', {}, 'Título'), title,
       el('label', {}, 'Legenda'), caption,
       el('h4', {}, 'Destinatários'),
-      el('label', { class: 'chk' }, (() => { const all = el('input', { type: 'checkbox', checked: true }); all.addEventListener('change', () => { boxes.forEach(b => { b.querySelector('input').checked = false; }); targets.clear(); if (all.checked) App.ui._handoutAll = true; }); return all; })(), ' Todos os jogadores'),
+      el('label', { class: 'chk' }, all, ' Todos os jogadores'),
       el('div', { class: 'row wrap' }, boxes.length ? boxes : el('span', { class: 'hint' }, 'Nenhum jogador conectado.')),
     ), [el('button', { class: 'btn primary', onclick: (e) => {
       e.target.closest('.overlay').remove();
-      App.handouts.gmShow(h, targets.size ? [...targets] : null, title.value, caption.value);
+      // "Todos" marcado (ou nada marcado) → null = envia a todos
+      App.handouts.gmShow(h, all.checked || !targets.size ? null : [...targets], title.value, caption.value);
     } }, 'Mostrar')]);
   }
 
@@ -1041,7 +1044,7 @@ export class UI {
           el('span', { class: 'badge' }, p.rtt != null ? `${Math.round(p.rtt)} ms` : '—'),
         ),
         el('div', { class: 'row wrap' },
-          cell(p.hasMap !== false && (!sc?.mapAsset || p.hasMap), 'mapa', 'imagem do mapa ainda não chegou ao jogador'),
+          cell(!sc?.mapAsset || p.hasMap, 'mapa', 'imagem do mapa ainda não chegou ao jogador'),
           cell(p.audioReady, 'áudio liberado', 'o jogador ainda não clicou em "Entrar na mesa"'),
           cell(soundsOk, `sons${needed.size ? ` (${needed.size})` : ''}`, 'sons dos tokens visíveis ainda não foram recebidos'),
           el('button', { class: 'ibtn warn', title: 'Remover da mesa', onclick: async () => { if (await this.confirm(`Remover ${p.name} da mesa?`)) App.state.removeParticipant(p.connId); } }, '🗑'),

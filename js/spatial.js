@@ -97,9 +97,12 @@ export class Spatial {
   }
   stopToken(tokenId) { for (const [id, i] of this.active) if (i.tokenId === tokenId) this.stop(id); }
   stopAll() { for (const id of [...this.active.keys()]) this.stop(id); }
-  onSceneChange() { // fade de 0,5 s ao trocar a cena
-    for (const [connId] of App.state.participants) if (App.state.part(connId).role !== 'gm') App.net.send(connId, { k: 'sound.stop', id: '*' });
+  onSceneChange() { // para tudo ao trocar a cena (inclusive o áudio local do mestre)
+    for (const [connId, part] of App.state.participants) if (part.role !== 'gm') App.net.send(connId, { k: 'sound.stop', id: '*' });
+    for (const [id, inst] of this.active) { clearTimeout(inst._timeout); this.gmLocalStop(id); }
     this.active.clear();
+    this.lastAudit.clear();
+    App.ui?.refreshAudibility();
   }
 
   listenerOf(part) {
@@ -243,10 +246,10 @@ export class Spatial {
     else this._build(msg, false);
   }
   async _build(msg, isNew) {
-    const ctx = App.audioClient?.ctx || App.spatialCtx();
+    const ctx = this.spatialCtx();
     const rec = await App.storage.getAsset(msg.hash);
     if (!rec) { App.net.send({ k: 'asset.need', hashes: [msg.hash] }); return; }
-    if (!this.client.has(msg.id) && !isNew && this.client.has(msg.id)) return;
+    if (this.client.has(msg.id) && !isNew) return; // outra chamada concorrente já construiu — evita som duplicado
     let buf;
     try { buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer()); } catch (e) { return; }
     const src = ctx.createBufferSource();

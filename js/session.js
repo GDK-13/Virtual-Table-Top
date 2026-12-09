@@ -15,6 +15,7 @@ class Assets {
     this._requested = new Set();
     this._sendQueue = [];
     this._sending = false;
+    this._keys = new Map();     // "connId|hash" -> [onDone] (dedupe de transferências)
   }
 
   // ---------- imagens (render) ----------
@@ -64,21 +65,30 @@ class Assets {
   async _have(hashes) { App.net.send({ k: 'asset.have', hashes }); }
 
   // ---------- host: envio em blocos com prioridade baixa ----------
-  async sendAsset(connId, hash, onDone) {
-    this._sendQueue.push({ connId, hash, onDone });
+  sendAsset(connId, hash, onDone) {
+    const key = connId + '|' + hash;
+    if (this._keys.has(key)) { if (onDone) this._keys.get(key).push(onDone); return; } // já na fila ou em andamento
+    this._keys.set(key, onDone ? [onDone] : []);
+    this._sendQueue.push({ connId, hash, key });
     this._pump();
   }
+  // snapshot novo chegou: esquece o que foi pedido e não veio (a conexão pode
+  // ter caído no meio) e pede de novo tudo o que ainda falta
+  onSnapshot() { this._requested.clear(); this.requestNeeded(); }
   async _pump() {
     if (this._sending) return;
     this._sending = true;
     while (this._sendQueue.length) {
       const job = this._sendQueue.shift();
       try { await this._sendOne(job); } catch (e) {}
+      const cbs = this._keys.get(job.key) || [];
+      this._keys.delete(job.key);
+      for (const cb of cbs) { try { cb && cb(); } catch (e) {} }
       await new Promise(r => setTimeout(r, 30)); // prioridade baixa: não atrapalha áudio/movimento
     }
     this._sending = false;
   }
-  async _sendOne({ connId, hash, onDone }) {
+  async _sendOne({ connId, hash }) {
     let rec = await App.storage.getAsset(hash);
     if (!rec && hash.endsWith('-s')) {
       // variante pequena ausente: envia o conteúdo da imagem original com o hash pedido
@@ -87,7 +97,7 @@ class Assets {
     }
     if (!rec) return;
     const part = App.state.part(connId);
-    if (part?.assets.has(hash)) { onDone && onDone(); return; }
+    if (part?.assets.has(hash)) return; // jogador já tem
     const b64 = await blobToB64(rec.blob);
     const raw = b64.split(',')[1];
     const n = Math.ceil(raw.length / CHUNK);
@@ -95,7 +105,6 @@ class Assets {
       App.net.send(connId, { k: 'asset.chunk', hash, i, n, d: raw.substr(i * CHUNK, CHUNK) });
       await new Promise(r => setTimeout(r, 12));
     }
-    if (onDone) onDone();
   }
 
   // ---------- cliente: recebe blocos ----------
@@ -120,7 +129,6 @@ class Assets {
     for (const cb of this._waiters.get(msg.hash) || []) cb();
     this._waiters.delete(msg.hash);
     App.ui?.setAssetProgress(msg.hash, null);
-    App.ui?.refreshAssetStates?.();
   }
 }
 
@@ -135,6 +143,14 @@ export class Session {
     this.viewAs = null;        // connId | 'group' | null (mestre)
     this.lastSentLog = new Map(); // connId -> {tokens:[], walls:[]} (painel Comparar)
     this._spectatorCount = 0;
+    // listener único de visibilidade (re-adquirir wake lock e avisar queda de conexão)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!this.isHost && App.net && !App.net.conn) {
+        App.ui?.toast('Conexão perdida enquanto a tela estava bloqueada — reconectando…', 'warn');
+      }
+      this.keepAwake();
+    });
   }
 
   // ---------- heartbeat (mestre vigia; cliente manda) ----------
@@ -155,7 +171,17 @@ export class Session {
       App.net.send({ k: 'hb', t0: now(), rtt: App.clock?._rtt ?? null });
     }
   }
-  onAnyMessage(connId) { const p = App.state.part(connId); if (p) p.lastPong = now(); }
+  onAnyMessage(connId) {
+    const p = App.state.part(connId);
+    if (!p) return;
+    p.lastPong = now();
+    // mensagens voltaram a chegar: marca como conectado de novo (aba pode ter sido travada pelo navegador)
+    if (!p.connected) {
+      p.connected = true;
+      App.ui?.refreshPlayers();
+      this.refreshChecklist();
+    }
+  }
 
   // ---------- espectadores ----------
   canSpectatorJoin() {
@@ -194,12 +220,6 @@ export class Session {
         this._wakeLock.addEventListener?.('release', () => {});
       }
     } catch (e) {}
-    document.addEventListener('visibilitychange', async () => {
-      if (document.visibilityState === 'visible' && !this.isHost && App.net && !App.net.conn) {
-        App.ui?.toast('Conexão perdida enquanto a tela estava bloqueada — reconectando…', 'warn');
-      }
-      if (document.visibilityState === 'visible') this.keepAwake();
-    });
   }
 
   // ---------- modo Ver como… ----------

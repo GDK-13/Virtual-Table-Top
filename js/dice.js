@@ -9,7 +9,6 @@ export function parseExpr(input) {
   const src = String(input || '').trim();
   if (!src) throw new Error('Expressão vazia');
   let i = 0;
-  const m = /^([d\d(][^:]*?)(?:\s{2,}|\s[:,]\s|\b--\b)?(.*)$/.exec(src); // separa rótulo: tudo após 2+ espaços ou ":" vira rótulo
   const exprPart = src, label = '';
   const ws = () => { while (i < exprPart.length && /\s/.test(exprPart[i])) i++; };
   const isDigit = (c) => c >= '0' && c <= '9';
@@ -99,17 +98,11 @@ export function rollAst({ ast, label }) {
     // dados
     let rolls = [];
     let explode = term.mods.some(m => m.t === '!');
-    let remaining = term.count;
-    let guard = 0;
     rolls = Array.from({ length: term.count }, () => ({ v: rndInt(term.faces) + 1, kept: true }));
     if (explode) {
-      for (let j = 0; j < rolls.length && guard < 500; j++) {
-        guard++;
-        if (rolls[j].v === term.faces) {
-          const extra = { v: rndInt(term.faces) + 1, kept: true, exploded: true };
-          rolls.push(extra);
-          if (extra.v === term.faces && rolls.length < 500) j--; // continua explodindo
-        }
+      // cada dado que tira o máximo gera exatamente um extra; o extra entra na iteração
+      for (let j = 0; j < rolls.length && rolls.length < 500; j++) {
+        if (rolls[j].v === term.faces) rolls.push({ v: rndInt(term.faces) + 1, kept: true, exploded: true });
       }
     }
     const keep = term.mods.find(m => m.t === 'kh' || m.t === 'kl');

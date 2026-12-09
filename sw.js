@@ -1,5 +1,5 @@
 // sw.js — service worker: rede primeiro (atualizações chegam logo), cache como reserva offline
-const CACHE = 'vtt-v4';
+const CACHE = 'vtt-v8';
 const CORE = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const CORE = [
   './js/walls.js', './js/fog.js', './js/dice.js', './js/audio.js', './js/spatial.js', './js/storage.js',
   './vendor/peerjs.min.js', './vendor/jszip.min.js',
   './icons/icon-192.png', './icons/icon-512.png',
+  './icons/icon-64.png', './icons/maskable-512.png',
 ];
 
 self.addEventListener('install', (e) => {
@@ -23,9 +24,10 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return; // broker/STUN vão direto
-  // rede primeiro; cache só como reserva (offline) ou para arquivos estáticos grandes
+  // rede primeiro de verdade: cache:'reload' ignora o cache HTTP do navegador.
+  // Sem isso, módulos de versões diferentes podem se misturar por alguns minutos após um deploy.
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fetch(e.request, { cache: 'reload' }).then((res) => {
       if (res.ok) caches.open(CACHE).then((c) => c.put(e.request, res.clone()));
       return res;
     }).catch(() => caches.match(e.request).then((hit) => hit || caches.match('./index.html')))

@@ -34,10 +34,7 @@ export class Resources {
     const { resizeImageBlob } = await import('./util.js');
     const small = await resizeImageBlob(blob, 256, 'image/webp', 0.85);
     const rec = await App.storage.putAsset(small.blob, 'image', { name: 'icon' });
-    if (App.state.isHost) {
-      const p = App.state.campaign.players[0]; // mestre não tem ícone de jogador
-      return rec.hash;
-    }
+    if (App.state.isHost) return rec.hash; // mestre não tem ícone de jogador
     App.net.send({ k: 'join.icon', hash: rec.hash });
     return rec.hash;
   }

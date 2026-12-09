@@ -57,10 +57,13 @@ export class HostNet {
         p.on('error', (err) => {
           if (err.type === 'unavailable-id') {
             clearTimeout(to);
-            if (attempt < 2) { setTimeout(() => { tryId('vtt-' + Math.random().toString(36).slice(2, 8), attempt + 1); }, 2000); }
-            else { this.altId = 'vtt-' + Math.random().toString(36).slice(2, 8); tryId(this.altId, 99); }
-          } else if (!this.opened) { /* broker fora? */ }
+            if (attempt < 2) {
+              setTimeout(() => { try { p.destroy(); } catch (e) {} tryId('vtt-' + Math.random().toString(36).slice(2, 8), attempt + 1); }, 2000);
+            }
+            else { this.altId = 'vtt-' + Math.random().toString(36).slice(2, 8); try { p.destroy(); } catch (e) {} tryId(this.altId, 99); }
+          } else if (!this.opened) { /* broker fora? o timeout acima cuida */ }
         });
+        p.on('disconnected', () => { try { if (!p.destroyed && !p.closed) p.reconnect(); } catch (e) {} });
       };
       tryId(this.roomId);
     });
@@ -173,7 +176,7 @@ export class HostNet {
       dc.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } this.onMessage && this.onMessage(conn.id, m); };
       dc.onopen = () => { this.conns.set(conn.id, conn); this.onOpen && this.onOpen(conn.id); resolve({ code: null, connId: conn.id }); };
       conn.dcRef = { peerConnection: pc };
-      pc.oniceconnectionstatechange = () => { if (['failed', 'disconnected', 'closed'].includes(pc.iceConnectionState)) { this.conns.delete(conn.id); this.onClose && this.onClose(conn.id); } };
+      pc.oniceconnectionstatechange = () => { if (pc.iceConnectionState === 'failed') { this.conns.delete(conn.id); this.onClose && this.onClose(conn.id); } };
       const done = async () => {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -239,6 +242,7 @@ export class ClientNet {
       if (err.type === 'peer-unavailable') this.onStatus && this.onStatus('error', 'A mesa não está aberta (mestre offline?).');
       else if (!opened) this.onStatus && this.onStatus('error', 'Falha na conexão com o servidor de sinalização.');
     });
+    peer.on('disconnected', () => { try { if (!peer.destroyed) peer.reconnect(); } catch (e) {} });
     peer.on('call', (call) => {
       call.answer();
       call.on('stream', (stream) => {
@@ -312,7 +316,7 @@ export class ClientNet {
           dc.onopen = () => { this.onOpen && this.onOpen(); this.onStatus && this.onStatus('open'); resolve(); };
           dc.onclose = () => this._closed();
         };
-        pc.oniceconnectionstatechange = () => { if (['failed', 'disconnected'].includes(pc.iceConnectionState)) this._closed(); };
+        pc.oniceconnectionstatechange = () => { if (pc.iceConnectionState === 'failed') this._closed(); }; // 'disconnected' transitório se recupera sozinho
         await pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);

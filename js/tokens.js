@@ -66,9 +66,9 @@ export class Tokens {
     const t = newToken(x, y, item);
     if (libHasDuplicateName(item.name)) t.name = this.autoName(item.name);
     App.undo?.push({ label: 'criar token', undo: () => App.state.hostDeleteTokens([t.id]), redo: () => { App.state.scene().tokens.push(t); App.state.hostUpdateTokens([t]); } });
-    App.state.scene().tokens.push(t);
-    App.state.markDirty();
-    App.state.broadcastToken(t);
+    // hostAddToken: push + autosave + broadcast + invalida a névoa
+    // (a invalidação dispara sendFogUpdates, que reenvia a lista COMPLETA de tokens a cada jogador)
+    App.state.hostAddToken(t);
     return t;
   }
 
@@ -100,10 +100,8 @@ export class Tokens {
       out.push(c);
     }
     if (out.length) {
-      App.undo?.push({ label: 'duplicar', undo: () => App.state.hostDeleteTokens(out.map(t => t.id)), redo: () => { App.state.scene().tokens.push(...out); out.forEach(t => App.state.broadcastToken(t)); } });
-      App.state.scene().tokens.push(...out);
-      App.state.markDirty();
-      out.forEach(t => App.state.broadcastToken(t));
+      App.undo?.push({ label: 'duplicar', undo: () => App.state.hostDeleteTokens(out.map(t => t.id)), redo: () => { App.state.scene().tokens.push(...out); out.forEach(t => App.state.hostUpdateTokens([t])); } });
+      out.forEach(t => App.state.hostAddToken(t));
     }
     return out;
   }

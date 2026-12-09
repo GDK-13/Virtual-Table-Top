@@ -81,7 +81,9 @@ export async function resizeImageBlob(blob, maxSide, type = 'image/webp', q = 0.
   const w = Math.round(img.width * sc), h = Math.round(img.height * sc);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   c.getContext('2d').drawImage(img, 0, 0, w, h);
-  const out = await new Promise(r => c.toBlob(r, type, q) || r(c.toDataURL()));
+  // toBlob é assíncrono e devolve undefined: a resolução SEMPRE vem pelo callback
+  let out = await new Promise((res) => { c.toBlob((b) => res(b), type, q); });
+  if (!out) out = b64ToBlob(c.toDataURL(type, q)); // reserva rara (toBlob indisponível)
   return { blob: out, w, h };
 }
 export function reEncode(blob, img, type, q) {

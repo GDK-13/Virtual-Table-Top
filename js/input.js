@@ -41,7 +41,6 @@ export class Input {
     c.addEventListener('pointermove', (e) => this._move(e));
     c.addEventListener('pointerup', (e) => this._up(e));
     c.addEventListener('pointercancel', (e) => this._up(e, true));
-    c.addEventListener('pointerleave', (e) => { if (this.pointers.size === 1 && this._draft?.type === 'wall' && false) this._up(e, true); });
     c.addEventListener('wheel', (e) => { e.preventDefault(); App.render.zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.12 : 0.89); }, { passive: false });
     c.addEventListener('contextmenu', (e) => { e.preventDefault(); this._contextMenu(e); });
     c.addEventListener('dblclick', (e) => this._dbl(e));
@@ -71,6 +70,7 @@ export class Input {
     }
     const p = this.map(e);
     const mid = e.button === 1;
+    const tok = App.tokens.tokenAt(p.x, p.y, 14); // calculado antes: o modo Ver como… também usa
     if (mid || this._space || this.tool === 'pan') { this._pan = { x: e.clientX, y: e.clientY }; return; }
     if (this.blocked()) {
       // Ver como…: edição bloqueada, mas abrir portas e mover tokens continuam permitidos
@@ -87,7 +87,6 @@ export class Input {
     }
 
     // toque longo no vazio → ping | no token → menu
-    const tok = App.tokens.tokenAt(p.x, p.y, 14);
     if (e.pointerType !== 'mouse') {
       this._lpTimer = setTimeout(() => {
         if (tok) { App.ui.tokenMenu(tok, e.clientX, e.clientY); this._lpFired = true; }
@@ -503,7 +502,7 @@ export class Input {
   _cancelDrafts() { this._draft = null; this._selRect = null; App.render.dirty(); }
 
   // ================= teclado =================
-  _key(e) {
+  async _key(e) {
     if (e.target.matches?.('input, textarea, select')) return;
     const k = e.key.toLowerCase();
     if (e.code === 'Space') { this._space = true; e.preventDefault(); return; }
@@ -541,7 +540,7 @@ export class Input {
     if (k === 'delete' || k === 'backspace') {
       const sel = App.tokens.selectedTokens();
       if (sel.length && !this.blocked()) {
-        if (App.ui.confirm(`Excluir ${sel.length} token(s)?`)) {
+        if (await App.ui.confirm(`Excluir ${sel.length} token(s)?`)) {
           App.undo.push({ label: 'excluir tokens', undo: () => { App.state.scene().tokens.push(...sel); sel.forEach(t => App.state.broadcastToken(t)); }, redo: () => App.state.hostDeleteTokens(sel.map(t => t.id)) });
           App.state.hostDeleteTokens(sel.map(t => t.id));
         }

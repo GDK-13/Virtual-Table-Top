@@ -42,6 +42,12 @@ export class State {
     this.campaign = campaign || (await App.storage.loadCampaign()) || newCampaign();
     if (!Array.isArray(this.campaign.scenes) || !this.campaign.scenes.length) this.campaign.scenes = [newScene('Cena 1')];
     if (!Array.isArray(this.campaign.players)) this.campaign.players = [];
+    // normaliza jogadores de campanhas importadas/antigas (evita travar o join)
+    for (const p of this.campaign.players) {
+      if (!Array.isArray(p.linkIds)) p.linkIds = [];
+      if (!Array.isArray(p.bars)) p.bars = [];
+      if (!Array.isArray(p.macros)) p.macros = [];
+    }
     if (!this.campaign.activeSceneId || !this.scene()) this.campaign.activeSceneId = this.campaign.scenes[0].id;
     if (!this.campaign.tokenLib) this.campaign.tokenLib = { folders: [], items: [] };
     if (!this.campaign.handouts) this.campaign.handouts = [];
@@ -59,8 +65,8 @@ export class State {
     let rec = null, rejoined = false;
     if (role === 'player') {
       // reaproveita registro pelo id de reconexão
-      for (const p of this.campaign.players) if (p.linkIds.includes(reconnectId)) { rec = p; rejoined = true; }
-      if (!rec) { rec = newPlayerRec(name); rec.linkIds.push(reconnectId); this.campaign.players.push(rec); }
+      for (const p of this.campaign.players) if ((p.linkIds || []).includes(reconnectId)) { rec = p; rejoined = true; }
+      if (!rec) { rec = newPlayerRec(name); if (reconnectId) rec.linkIds.push(reconnectId); this.campaign.players.push(rec); }
       if (iconHash) rec.iconHash = iconHash;
     }
     // remove entrada antiga do mesmo jogador (reconexão com novo connId)
@@ -176,7 +182,8 @@ export class State {
       players: this.playersFor(part),
       own: { playerId: part.playerId },
       clock: App.clock ? App.clock.stateMsg() : null,
-      initiative: sc.initiative,
+      // mesma filtragem do initiative.update: jogador não vê valores/nomes de tokens ocultos
+      initiative: safeInitiative(sc.initiative),
       audio: App.audio ? App.audio.stateMsg() : null,
       recent: this.rolls.filter(r => this.rollVisibleTo(r, part)).slice(-25),
       breakState: App.clock?.breakActive || false,
@@ -184,8 +191,7 @@ export class State {
     App.net.send(connId, snap);
   }
   broadcast(msg, filter = null) { if (App.net) App.net.broadcast(msg, filter); }
-  broadcastTokens(msg) { this.broadcast(msg, (id, c) => c.meta.role !== 'gm'); this.sendPlayersFogSensitive(); }
-  sendPlayersFogSensitive() { /* tokens mudaram → névoa/visão pode mudar; fog.js recalcula */ App.fog?.invalidate(); }
+
 
   broadcastWalls() {
     for (const [connId, part] of this.participants) {
@@ -241,7 +247,8 @@ export class State {
       case 'join': {
         const p = this.joinParticipant(connId, msg);
         p.audioReady = !!msg.audioReady;
-        App.net.conns.get(connId).meta.role = msg.role;
+        const c = App.net.conns.get(connId);
+        if (c) c.meta.role = msg.role;
         this.sendSnapshot(connId);
         const verb = p.rejoined ? 'voltou à mesa' : 'entrou na mesa';
         this.broadcast({ k: 'sys', text: `${msg.name} ${verb}` }, (id) => id !== connId);
@@ -277,7 +284,6 @@ export class State {
         if (!w || (w.kind !== 'door' && !(w.kind === 'secret' && w.revealed))) return;
         if (w.state === 'locked') return this.reject(connId, 'porta trancada');
         if (App.clock?.breakActive) return this.reject(connId, 'mesa em pausa');
-        const near = (part.role === 'gm') || (part.listenerToken || sc.tokens.find(t => this.ownsToken(part, t)));
         if (part.role !== 'gm') {
           const own = sc.tokens.filter(t => this.ownsToken(part, t));
           const cell = sc.grid.size;
@@ -380,7 +386,7 @@ export class State {
     } else if (action === 'value') {
       const b = target.bars.find(x => x.id === bar.id); if (!b) return;
       let v = b.current;
-      if (typeof bar.expr === 'number') v = bar.expr;
+      if (typeof bar.expr === 'number') v = b.current + bar.expr; // número = delta (botões ±1/±5)
       else if (typeof bar.expr === 'string') {
         const m = /^([+-]?\d+)$/.exec(bar.expr.trim()); if (m) v = b.current + (+m[1]);
         else { const e = /^=(\d+)$/.exec(bar.expr.trim()); if (e) v = +e[1]; }
@@ -491,6 +497,7 @@ export class State {
   requiredHashes() {
     const v = this.view; const set = new Set();
     if (v.mapAsset) set.add(v.mapAsset);
+    for (const s of v.prepared.values()) if (s.mapAsset) set.add(s.mapAsset); // cenas pré-carregadas ("Preparar")
     for (const t of v.tokens.values()) if (t.img) set.add(t.img);
     for (const p of v.players) if (p.iconHash) set.add(p.iconHash);
     return set;
@@ -516,7 +523,7 @@ export class State {
         v.breakActive = !!msg.breakState;
         this.rolls = (msg.recent || []).slice();
         App.fog?.clientApply(v.fog);
-        App.assets?.requestNeeded();
+        App.assets?.onSnapshot?.(); // re-pede o que faltar (conexão pode ter caído no meio)
         App.render?.dirty(); App.ui?.onSnapshot(); App.clock?.onState(v.clock); App.ui?.refreshPlayers();
         break;
       }
@@ -556,3 +563,12 @@ export class State {
 }
 
 const lerpPt = (a, b, t) => a + (b - a) * t;
+
+// visão de iniciativa segura para jogadores (espelha o filtro de Initiative.push)
+function safeInitiative(ini) {
+  if (!ini) return null;
+  return {
+    list: (ini.list || []).map(e => ({ ...e, value: e.hidden ? null : e.value, name: e.hidden ? '?' : e.name })),
+    current: ini.current, round: ini.round,
+  };
+}
