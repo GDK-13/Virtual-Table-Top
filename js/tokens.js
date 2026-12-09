@@ -1,0 +1,115 @@
+// tokens.js — tokens: criação, biblioteca com pastas e busca, seleção
+import { App, uid, deepClone } from './util.js';
+
+export const CONDITIONS = [
+  { icon: '💀', label: 'Morto' }, { icon: '☠️', label: 'Veneno' }, { icon: '💤', label: 'Sono' },
+  { icon: '🔥', label: 'Queimando' }, { icon: '❄️', label: 'Congelado' }, { icon: '⚡', label: 'Atordoado' },
+  { icon: '🩸', label: 'Sangrando' }, { icon: '🤢', label: 'Enjoado' }, { icon: '😱', label: 'Amedrontado' },
+  { icon: '🧿', label: 'Abençoado' }, { icon: '🪶', label: 'Leve' }, { icon: '⏳', label: 'Lento' },
+  { icon: '🚫', label: 'Sem ação' }, { icon: '🛡️', label: 'Escudo' }, { icon: '👁️', label: 'Invisível' },
+];
+
+export function newToken(x, y, proto = {}) {
+  return {
+    id: uid('tok'), name: proto.name || 'Token', nameVisible: proto.nameVisible !== false,
+    img: proto.img || null, size: proto.size || 1, x, y,
+    owners: proto.owners ? [...proto.owners] : [],
+    visibility: proto.visibility || 'visible', vision: proto.vision ?? 0,
+    conditions: proto.conditions ? deepClone(proto.conditions) : [],
+    rotation: proto.rotation || 0, arrow: !!proto.arrow,
+    auras: proto.auras ? deepClone(proto.auras) : [],
+    sounds: proto.sounds ? deepClone(proto.sounds) : [],
+    bars: proto.bars ? deepClone(proto.bars) : [], // barras de token: só o mestre vê
+    type: proto.type || 'normal', locked: false,
+  };
+}
+
+export class Tokens {
+  constructor() { this.selected = new Set(); this.libFilter = ''; this.libFolder = null; }
+
+  scene() { return App.state.isHost ? App.state.scene() : null; }
+  byId(id) { const sc = this.scene(); return sc ? sc.tokens.find(t => t.id === id) : null; }
+  viewToken(id) { return App.state.isHost ? null : (App.state.view.tokens.get(id) || null); }
+
+  // ---------- biblioteca ----------
+  libAddFolder(name) {
+    const lib = App.state.campaign.tokenLib;
+    const f = { id: uid('fld'), name };
+    lib.folders.push(f); App.state.markDirty(); return f;
+  }
+  libRenameFolder(id, name) { const f = App.state.campaign.tokenLib.folders.find(x => x.id === id); if (f) { f.name = name; App.state.markDirty(); } }
+  libDeleteFolder(id) {
+    const lib = App.state.campaign.tokenLib;
+    lib.folders = lib.folders.filter(f => f.id !== id);
+    for (const it of lib.items) if (it.folderId === id) it.folderId = null;
+    App.state.markDirty();
+  }
+  libAddItem(item) {
+    const lib = App.state.campaign.tokenLib;
+    const it = { id: uid('lib'), name: item.name || 'Token', folderId: item.folderId || null, img: item.img || null, size: item.size || 1, vision: item.vision || 0 };
+    lib.items.push(it); App.state.markDirty(); return it;
+  }
+  libDeleteItem(id) { const lib = App.state.campaign.tokenLib; lib.items = lib.items.filter(i => i.id !== id); App.state.markDirty(); }
+  libSearch(q) {
+    const lib = App.state.campaign.tokenLib;
+    q = (q || '').toLowerCase();
+    return lib.items.filter(i => (!q || i.name.toLowerCase().includes(q)) && (!this.libFolder || i.folderId === this.libFolder));
+  }
+  autoName(base) {
+    const sc = this.scene(); if (!sc) return base;
+    const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (\\d+)$`);
+    let max = 0;
+    for (const t of sc.tokens) { const m = re.exec(t.name); if (m) max = Math.max(max, +m[1]); }
+    return max ? `${base} ${max + 1}` : `${base} 1`;
+  }
+  placeFromLib(item, x, y) {
+    const t = newToken(x, y, item);
+    if (libHasDuplicateName(item.name)) t.name = this.autoName(item.name);
+    App.undo?.push({ label: 'criar token', undo: () => App.state.hostDeleteTokens([t.id]), redo: () => { App.state.scene().tokens.push(t); App.state.hostUpdateTokens([t]); } });
+    App.state.scene().tokens.push(t);
+    App.state.markDirty();
+    App.state.broadcastToken(t);
+    return t;
+  }
+
+  // ---------- seleção ----------
+  select(ids, add = false) {
+    if (!add) this.selected.clear();
+    for (const id of ids) this.selected.add(id);
+    App.ui?.refreshSelection();
+  }
+  selectedTokens() { const sc = this.scene(); return sc ? sc.tokens.filter(t => this.selected.has(t.id)) : []; }
+  tokenAt(x, y, r) {
+    // cliente usa a visão, mestre usa a cena
+    const list = App.state.isHost ? (this.scene()?.tokens || []) : [...App.state.view.tokens.values()];
+    let best = null, bd = Infinity;
+    for (const t of list) {
+      if (App.state.isHost && t.type === 'source' && App.session?.viewAs) continue; // em "Ver como…" a Fonte de som some, como para o jogador
+      const rad = (t.size || 1) * (App.state.isHost ? this.scene().grid.size : App.state.view.grid.size) * 0.55;
+      const d = Math.hypot(t.x - x, t.y - y);
+      if (d <= Math.max(rad, r) && d < bd) { bd = d; best = t; }
+    }
+    return best;
+  }
+  duplicate(sel) {
+    const out = [];
+    for (const t of sel) {
+      const c = deepClone(t);
+      c.id = uid('tok'); c.name = this.autoName(t.name.replace(/ \d+$/, ''));
+      c.x += this.scene().grid.size; c.y += this.scene().grid.size;
+      out.push(c);
+    }
+    if (out.length) {
+      App.undo?.push({ label: 'duplicar', undo: () => App.state.hostDeleteTokens(out.map(t => t.id)), redo: () => { App.state.scene().tokens.push(...out); out.forEach(t => App.state.broadcastToken(t)); } });
+      App.state.scene().tokens.push(...out);
+      App.state.markDirty();
+      out.forEach(t => App.state.broadcastToken(t));
+    }
+    return out;
+  }
+}
+
+function libHasDuplicateName(name) {
+  const sc = App.state.scene();
+  return sc ? sc.tokens.some(t => t.name === name) : false;
+}

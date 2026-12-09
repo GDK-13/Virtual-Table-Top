@@ -1,1 +1,90 @@
-# Virtual-Table-Top
+# VTT Pessoal
+
+Mesa virtual (VTT) de uso pessoal, **100% estática**, feita para rodar no **GitHub Pages**: o navegador do mestre atua como servidor da sessão e os jogadores entram por um link, sem conta e sem servidor próprio. Agnóstico de sistema (D&D, Tormenta, Ordem Paranormal etc.), para 1 mestre e até 6 jogadores (+4 espectadores).
+
+> Não usa microfone nem câmera. A voz da mesa continua no Discord/Meet; o VTT só transmite o áudio de ambientação (rádio) e os sons de token.
+
+## Funcionalidades (v1)
+
+- **Cenas e mapas**: upload de PNG/JPG/WebP (até 4096px), grade quadrada com calibração por 2 pontos, marcadores de câmera ("Puxar todos"), pré-carga da próxima cena em segundo plano.
+- **Tokens**: biblioteca com pastas, busca e numeração automática ("Goblin 1, 2, 3"), tamanho 0,5–3 células, donos por jogador, visibilidade (visível/oculto/linha de visão), visão, condições, auras, travas e **barras de monstro/NPC** (só o mestre vê, no painel do token selecionado, sem limite de 4).
+- **Paredes, portas e janelas**: linha, poli-linha, retângulo e **arcos**; tipos parede/porta/porta secreta/janela/invisível; encaixe Livre/Grade/Grade+diagonais com ímã e trava de ângulo (15°/45°); **arrastar pontas** move todas as paredes ligadas (`Alt` solta só uma); bloqueio de movimento por **trajeto inteiro**; portas trancadas e aprovação opcional; visibilidade das paredes ao jogador configurável **por cena**.
+- **Névoa de guerra**: manual (pincel/retângulo/polígono), automática por visão (polígonos calculados por raios) e mista; escopo compartilhado ou individual; memória de exploração; modo **"Ver como…"** com painel "Comparar com o enviado".
+- **Dados**: parser completo (`d20`, `2d6+3`, `4d6kh3`, `4d6dl1`, `d%`, `d6!`, `2d20kh1`…), rótulos, macros por jogador, visibilidade pública/privada ao mestre/secreta/pessoal, histórico com exportação, destaque de 20/1 natural.
+- **Rádio do mestre**: arquivos locais com playlist/crossfade, captura de aba (Chrome/Edge), efeitos curtos, medidor de nível, Opus 96 ou 48 kbps por jogador.
+- **Sons de token espaciais**: até 4 por token + tipo "Fonte de som"; distância, abafamento por paredes (isolamento em dB + passa-baixa), contorno por portas abertas (até 2) e direção (pode seguir a rotação do token ouvinte, por cena); 3D (HRTF)/Estéreo/Mono; painel de audibilidade; o jogador só recebe o resultado (nunca a posição do emissor).
+- **Barras de recurso**: até 4 por jogador, cores (livre + 8 prontas), presets Vida/Mana/Sanidade, ajuste rápido (−5/−1/+1/+5 ou `-7`, `+3`, `=12`), visibilidade e ordem por barra, "permitir passar do máximo", ícone do jogador.
+- **Sessão**: checklist "Testar conexão" (caminho VPN/internet, latência, mapa, áudio e sons recebidos), detecção de queda e reconexão automática, espectadores (até 4), reações rápidas, notas pessoais locais, relógio de sessão (entra no autosave) e intervalo com contagem regressiva e horário de volta, desfazer/refazer (50 passos por cena, inclui névoa, anotações e gabaritos fixados), travas de mapa/paredes/tokens.
+- **Persistência**: autosave em IndexedDB, backup automático a cada 30 min (opcional), exportar/importar campanha como `.vtt.zip` (JSON + imagens + sons).
+- **Radmin VPN** e **sinalização manual** (sala sem broker) como reserva.
+
+## Publicar no GitHub Pages
+
+1. Crie um repositório público (ex.: `vtt`) e envie o conteúdo desta pasta para a branch `main` (pode ser na raiz ou em `/docs`).
+2. Em *Settings → Pages*, escolha a branch `main` e a pasta (raiz ou `/docs`).
+3. Pronto: `https://seu-usuario.github.io/vtt/`. Cada `git push` atualiza em ~1 minuto.
+
+O mestre abre `https://seu-usuario.github.io/vtt/#/host`, cria a sala e envia aos jogadores o link `…/#/join/<id>` (e opcionalmente o de espectador `…/#/watch/<id>`).
+
+## Como usar (resumo)
+
+**Mestre** (computador ou tablet; não celular):
+1. `#/host` → nomeie a mesa, escolha continuar/nova/importar campanha, configure Radmin (opcional) → **Criar sala** → **Abrir mesa**.
+2. Aba **Cenas**: envie o mapa, ajuste a grade (botão *Grade…*, calibre com 2 pontos se preciso).
+3. Aba **Tokens**: monte a biblioteca com pastas e arraste tokens para o mapa.
+4. Ferramenta **Parede** para desenhar paredes/portas (troque o tipo e o modo de desenho na barra que aparece abaixo da toolbar). Clique no ícone da porta para abrir/fechar. Arraste as pontas para ajustar; `Alt` arrasta só a parede clicada.
+5. Ferramenta **Névoa**: pincel/retângulo/polígono, revelar ou cobrir; escolha o modo e o escopo por cena.
+6. Aba **Áudio**: carregue músicas e efeitos, ligue **Transmitir**.
+7. Aba **Conexão**: confira o checklist de cada jogador antes de começar; **Intervalo** e relógio ficam na barra inferior.
+
+**Jogador** (celular, tablet ou computador): abra o link, digite o nome, **Entrar na mesa** (isso também libera o áudio). Arraste seu token, role dados, use régua/gabaritos, reações e notas. Toque longo no vazio = ping; no token = menu.
+
+**Atalhos do mestre**: `Ctrl+Z`/`Ctrl+Shift+Z` desfazer/refazer · `Alt` arrastando = sem encaixe na grade · `Shift` desenhando parede = alterna encaixe livre/grade · `V` = Ver como… · `Esc` sai · `L` trava a seleção · `1–4` tocam os sons do token selecionado, `0` param · `Alt+1…9` vão aos marcadores de câmera · `G` alterna origem vértice/centro (régua e gabaritos) · espaço/botão do meio arrasta o mapa.
+
+No toque (tablet/celular), a ferramenta de paredes/névoa/gabaritos mostra uma **lupa** durante o arraste, para o dedo não cobrir o ponto.
+
+## Modo Radmin VPN
+
+O Radmin VPN cria uma rede virtual entre PCs Windows (endereços tipicamente `26.x.x.x`). O VTT usa essa rede como caminho direto para os dados da sessão, sem depender de NAT. O modo é **aditivo**: jogadores de celular/tablet continuam entrando pela internet normalmente.
+
+**Ativar**: ao criar a sala, informe o **IP Radmin do mestre** (mostrado no app Radmin). O app injeta esse IP como candidato ICE na oferta WebRTC (contornando os nomes `.local`/mDNS que o navegador usa). Marque **"Somente VPN"** apenas se todos os jogadores estiverem na VPN.
+
+**Configuração do Windows (importante)**:
+- Libere o navegador no **Firewall do Windows Defender** para **entrada UDP** (o painel do Radmin costuma vir como "rede pública", que bloqueia entrada):
+  1. *Firewall & proteção de rede → Permitir um aplicativo pelo firewall* → encontre o Chrome/Edge/Firefox e marque **Privado** e **Público**.
+  2. Se preferir liberar por porta: *Regras de entrada → Nova regra → Porta → UDP* e libere a faixa usada pelo WebRTC (32768–61000).
+- No app Radmin, confira que todos aparecem **online na mesma rede** e que o **ping responde**.
+- Se o teste falhar, desligue o campo IP Radmin e use só a internet (STUN) — o painel *Testar conexão* mostra o caminho de cada jogador (VPN ou internet).
+
+**Limitações**: a sinalização (broker do PeerJS) ainda precisa de internet mesmo no modo Radmin; só os dados da sessão passam pela VPN. Sem TURN, algumas redes (CGNAT, firewall corporativo) podem impedir a conexão P2P.
+
+## Sala sem broker (sinalização manual)
+
+Se o broker público do PeerJS cair: ao criar a sala, marque **"Sala sem broker"**. Na mesa, aba **Conexão → Gerar código**: o app gera um código (oferta WebRTC) para você enviar ao jogador por qualquer chat; ele cola na tela de entrada ("Tenho um código do mestre"), recebe um código de resposta e devolve a você. Um código por jogador; reconexão também é manual. Nesse modo a rádio via PeerJS não é transmitida (os sons de token continuam, pois vão pela própria conexão de dados).
+
+## Estrutura
+
+```
+vtt/
+├── index.html          # entrada (mestre e jogador, rota por hash)
+├── manifest.webmanifest
+├── sw.js               # service worker (abrir offline)
+├── icons/              # ícones do PWA
+├── css/style.css
+├── js/                 # módulos ES, sem build
+│   ├── main.js · net.js · state.js · render.js · input.js · ui.js
+│   ├── tokens.js · resources.js · initiative.js · undo.js · clock.js
+│   ├── session.js · templates.js · handouts.js · walls.js · fog.js
+│   ├── dice.js · audio.js · spatial.js · storage.js
+│   └── util.js         # helpers compartilhados (acréscimo à spec)
+├── vendor/             # peerjs.min.js, jszip.min.js (copiados, sem CDN)
+└── README.md
+```
+
+## Observações e limites conhecidos
+
+- O mapa completo chega ao navegador do jogador (a névoa só esconde visualmente); aceito para mesa entre amigos — não abra o DevTools se não quiser spoilers.
+- A banda de upload do mestre limita a mesa: áudio 96 kbps/jogador (≈0,6 Mbps com 6), imagens com pré-carga de baixa prioridade e variante reduzida (≤2048px) para celulares.
+- Se o mestre fechar a aba, a sessão cai; ao reabrir a mesma sala, os jogadores reconectam sozinhos.
+- Dados de sites podem ser apagados pelo navegador após dias sem uso (Safari/iOS): exporte o `.vtt.zip` com frequência — o botão fica no menu do mestre e há lembrete ao zerar o relógio.
+- A validação do modo Radmin (injeção de candidato ICE) deve ser testada com 2 PCs na mesma rede antes de depender dela na sessão.

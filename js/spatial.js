@@ -1,0 +1,315 @@
+// spatial.js — sons de token: distância, paredes, portas e direção; o mestre envia só o resultado
+import { App, uid, dist, segSegIntersect } from './util.js';
+import { ISO_LEVELS } from './walls.js';
+
+const DB_FLOOR = -45;
+
+export class Spatial {
+  constructor(isHost) {
+    this.isHost = isHost;
+    this.active = new Map();     // instId -> {id, tokenId, hash, vol, range, loop, spatial, throughWalls, pos}
+    this._lastCalc = 0;
+    this._dirty = true;
+    this.lastAudit = new Map();  // instId -> Map(connId -> {vol, cutoff, dir, audible})  (painel de audibilidade)
+    // cliente
+    this.client = new Map();     // instId -> {nodes...}
+    this.settings = { mode: matchMedia('(pointer: coarse)').matches ? 'stereo' : 'hrtf', volume: 0.9, muted: false, indicator: false };
+    if (isHost) setInterval(() => this.recalcAll(), 260);
+  }
+
+  scene() { return App.state.isHost ? App.state.scene() : null; }
+  cell() { return this.scene()?.grid.size || 100; }
+
+  // ================= MESTRE =================
+  play(token, soundIdx) {
+    const s = token.sounds?.[soundIdx];
+    if (!s || !s.hash) return null;
+    const inst = { id: uid('snd'), tokenId: token.id, hash: s.hash, vol: s.volume ?? 1, range: s.range ?? 12, loop: !!s.loop, spatial: s.spatial !== false, throughWalls: !!s.throughWalls, pos: { x: token.x, y: token.y } };
+    this.active.set(inst.id, inst);
+    this._dirty = true;
+    this.gmLocalPlay(inst);
+    this.recalcAll(true);
+    if (!inst.loop) inst._timeout = setTimeout(() => this.stop(inst.id), 60000);
+    return inst;
+  }
+
+  // ---------- áudio local do mestre (sem espacialização; ou a mistura do jogador no modo Ver como…) ----------
+  async gmLocalPlay(inst) {
+    if (this._gmListenAs) return; // no modo Ver como… a mistura é a do jogador
+    try {
+      const ctx = await App.audio.ensureCtx();
+      const rec = await App.storage.getAsset(inst.hash); if (!rec) return;
+      const buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer());
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = inst.loop;
+      const gain = ctx.createGain(); gain.gain.value = inst.vol * 0.7;
+      src.connect(gain); gain.connect(ctx.destination);
+      src.start();
+      this._gmLocal = this._gmLocal || new Map();
+      this._gmLocal.set(inst.id, { src, gain });
+      src.onended = () => this._gmLocal?.delete(inst.id);
+    } catch (e) {}
+  }
+  gmLocalStop(instId) {
+    const c = this._gmLocal?.get(instId);
+    if (c) { try { c.gain.gain.setTargetAtTime(0.0001, App.audio.ctx.currentTime, 0.1); c.src.stop(App.audio.ctx.currentTime + 0.4); } catch (e) {} this._gmLocal.delete(instId); }
+  }
+  // modo Ver como…: mestre ouve a mistura espacial daquele jogador
+  setGmListen(target) {
+    for (const id of this._gmLocal?.keys() || []) this.gmLocalStop(id);
+    this._gmListen?.forEach((c) => { try { c.gain.gain.value = 0; c.src.stop(); } catch (e) {} });
+    this._gmListen = new Map();
+    this._gmListenAs = target ? (target === 'group' ? null : App.state.part(target)) : null;
+    if (!target || !this.isHost) return;
+    this.recalcAll(true);
+    this._buildGmListen();
+  }
+  async _buildGmListen() {
+    const part = this._gmListenAs;
+    try {
+      const ctx = await App.audio.ensureCtx();
+      for (const [id, inst] of this.active) {
+        const r = part ? this.computeFor(part, inst) : { audible: true, vol: inst.vol, cutoff: 18000, dir: 0 };
+        if (!r?.audible) continue;
+        const rec = await App.storage.getAsset(inst.hash); if (!rec) continue;
+        const buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer());
+        const src = ctx.createBufferSource(); src.buffer = buf; src.loop = inst.loop;
+        const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = r.cutoff || 18000;
+        const gain = ctx.createGain(); gain.gain.value = Math.max(0.001, r.vol * 0.8);
+        const pan = ctx.createStereoPanner(); pan.pan.value = Math.sin(r.dir || 0);
+        src.connect(filter); filter.connect(gain); gain.connect(pan); pan.connect(ctx.destination);
+        src.start();
+        this._gmListen.set(id, { src, gain });
+      }
+    } catch (e) {}
+  }
+  stop(instId) {
+    const inst = this.active.get(instId);
+    if (!inst) return;
+    this.active.delete(instId);
+    clearTimeout(inst._timeout);
+    this.gmLocalStop(instId);
+    for (const [connId, part] of App.state.participants) {
+      if (part.role === 'gm') continue;
+      App.net.send(connId, { k: 'sound.stop', id: instId });
+    }
+    this.lastAudit.delete(instId);
+    App.ui?.refreshAudibility();
+  }
+  stopToken(tokenId) { for (const [id, i] of this.active) if (i.tokenId === tokenId) this.stop(id); }
+  stopAll() { for (const id of [...this.active.keys()]) this.stop(id); }
+  onSceneChange() { // fade de 0,5 s ao trocar a cena
+    for (const [connId] of App.state.participants) if (App.state.part(connId).role !== 'gm') App.net.send(connId, { k: 'sound.stop', id: '*' });
+    this.active.clear();
+  }
+
+  listenerOf(part) {
+    const sc = this.scene(); if (!sc) return null;
+    if (part.listenerToken) {
+      const t = sc.tokens.find(x => x.id === part.listenerToken);
+      if (t && App.state.ownsToken(part, t)) return t;
+    }
+    const own = sc.tokens.filter(t => App.state.ownsToken(part, t));
+    return own[own.length - 1] || null;
+  }
+
+  openDoorPoints(sc) {
+    const out = [];
+    for (const w of sc.walls) {
+      if ((w.kind === 'door' || (w.kind === 'secret' && w.revealed)) && w.state === 'open') {
+        const mid = w.arc ? { x: (w.arc.a.x + w.arc.b.x) / 2, y: (w.arc.a.y + w.arc.b.y) / 2 } : { x: (w.pts[0].x + w.pts[1].x) / 2, y: (w.pts[0].y + w.pts[1].y) / 2 };
+        out.push({ wall: w, p: mid });
+      }
+    }
+    return out;
+  }
+
+  // caminho reto entre dois pontos: {dCells, db, cutoff, segsCrossed}
+  pathEffect(sc, from, to, ignoreIso, excludeWalls = new Set()) {
+    const cell = sc.grid.size;
+    const dCells = dist(from.x, from.y, to.x, to.y) / cell;
+    let db = 0, cutoff = Infinity;
+    if (!ignoreIso) {
+      for (const w of sc.walls) {
+        if (excludeWalls.has(w.id)) continue;
+        const iso = ISO_LEVELS[App.walls.isoOf(w)] || ISO_LEVELS.none;
+        if (iso.db === 0 && iso.hz >= 20000) continue;
+        for (const s of w.segs) {
+          if (segSegIntersect(from, to, s.a, s.b, 1e-9)) {
+            db += iso.db;
+            cutoff = Math.min(cutoff, iso.hz);
+            break; // cada parede conta uma vez
+          }
+        }
+      }
+    }
+    return { dCells, db, cutoff };
+  }
+
+  computeFor(part, inst) {
+    const sc = this.scene(); if (!sc) return null;
+    const listener = this.listenerOf(part);
+    if (!listener) return null;
+    const em = inst.pos;
+    const range = inst.range;
+    // 1) linha reta
+    const direct = this.pathEffect(sc, { x: listener.x, y: listener.y }, em, inst.throughWalls);
+    const dFactor = Math.max(0, 1 - direct.dCells / range);
+    let volDb = 20 * Math.log10(Math.max(1e-4, dFactor * dFactor)) + direct.db;
+    let cutoff = Math.min(3000 + 15000 * dFactor, direct.cutoff);
+    let dirFrom = em;
+    let best = { volDb, cutoff, dir: angleFrom(em, listener), dCells: direct.dCells };
+    // 2) caminhos por portas abertas (até 2)
+    if (!inst.throughWalls) {
+      const doors = this.openDoorPoints(sc);
+      const L = { x: listener.x, y: listener.y };
+      for (let i = 0; i < doors.length; i++) {
+        const cands = [[doors[i]]];
+        for (let j = 0; j < doors.length; j++) if (j !== i) cands.push([doors[i], doors[j]]);
+        for (const path of cands) {
+          const pts = [L, ...path.map(d => d.p), em];
+          let db = 0, cut = Infinity, dTot = 0;
+          const exclude = new Set(path.map(d => d.wall.id));
+          for (let k = 0; k < pts.length - 1; k++) {
+            const seg = this.pathEffect(sc, pts[k], pts[k + 1], false, exclude);
+            dTot += seg.dCells; db += seg.db; cut = Math.min(cut, seg.cutoff);
+          }
+          const f = Math.max(0, 1 - dTot / range);
+          const vDb = 20 * Math.log10(Math.max(1e-4, f * f)) + db;
+          if (vDb > best.volDb) best = { volDb: vDb, cutoff: Math.min(3000 + 15000 * f, cut), dir: angleFrom(path[0].p, listener), dCells: dTot };
+        }
+      }
+    }
+    if (best.volDb < DB_FLOOR || direct.dCells > range && best.dCells > range) return { audible: false, volDb: best.volDb };
+    // opção da cena: a frente do ouvinte segue a rotação do token (padrão: topo do mapa)
+    if (sc.soundFollowRotation && listener.rotation) best.dir = best.dir - (listener.rotation * Math.PI / 180);
+    const vol = Math.min(1, Math.pow(10, best.volDb / 20));
+    return { audible: vol > 0.004, vol, cutoff: Math.max(200, best.cutoff), dir: best.dir, volDb: best.volDb };
+  }
+
+  recalcAll(force = false) {
+    if (!this.isHost || !App.net) return;
+    const t = performance.now();
+    if (!force && (!this._dirty || t - this._lastCalc < 250)) return;
+    this._dirty = false; this._lastCalc = t;
+    if (!this.active.size) { this.lastAudit.clear(); return; }
+    for (const [connId, part] of App.state.participants) {
+      if (part.role === 'gm') continue;
+      for (const [instId, inst] of this.active) {
+        const r = this.computeFor(part, inst);
+        if (!this.lastAudit.has(instId)) this.lastAudit.set(instId, new Map());
+        this.lastAudit.get(instId).set(connId, r || { audible: false });
+        if (!r || !r.audible) {
+          if (inst._sentTo?.has(connId)) { App.net.send(connId, { k: 'sound.stop', id: instId }); inst._sentTo.delete(connId); }
+          continue;
+        }
+        const msg = { k: inst._sentTo?.has(connId) ? 'sound.update' : 'sound.play', id: instId, hash: inst.hash, vol: r.vol, cutoff: r.cutoff, dir: r.dir, loop: inst.loop };
+        if (!inst._sentTo?.has(connId)) {
+          // arquivo necessário: envia antes, e o som dispara quando confirmar
+          (inst._sentTo ||= new Set());
+          if (!part.assets.has(inst.hash)) {
+            (inst._pending ||= new Map()).set(connId, msg);
+            App.assets.sendAsset(connId, inst.hash, () => {
+              const p = inst._pending.get(connId);
+              if (p && this.active.has(instId)) { p.k = 'sound.play'; App.net.send(connId, p); inst._sentTo.add(connId); inst._pending.delete(connId); }
+            });
+            continue;
+          }
+          App.net.send(connId, msg);
+          inst._sentTo.add(connId);
+        } else {
+          App.net.send(connId, msg);
+        }
+      }
+    }
+    App.ui?.refreshAudibility();
+    App.render?.dirty();
+  }
+  touch() { this._dirty = true; } // algo mudou (token/porta/parede)
+
+  // ================= CLIENTE =================
+  clientPlay(msg) {
+    if (this.settings.muted) return;
+    // limite de 8 simultâneos: derruba o mais baixo
+    if (this.client.size >= 8) {
+      let lowId = null, lowV = Infinity;
+      for (const [id, c] of this.client) if (c.vol < lowV) { lowV = c.vol; lowId = id; }
+      if (lowId) this.clientStop({ id: lowId });
+    }
+    this._build(msg, true);
+  }
+  clientUpdate(msg) {
+    const c = this.client.get(msg.id);
+    if (c) this._applyParams(c, msg, true);
+    else this._build(msg, false);
+  }
+  async _build(msg, isNew) {
+    const ctx = App.audioClient?.ctx || App.spatialCtx();
+    const rec = await App.storage.getAsset(msg.hash);
+    if (!rec) { App.net.send({ k: 'asset.need', hashes: [msg.hash] }); return; }
+    if (!this.client.has(msg.id) && !isNew && this.client.has(msg.id)) return;
+    let buf;
+    try { buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer()); } catch (e) { return; }
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.loop = !!msg.loop;
+    const filter = ctx.createBiquadFilter(); filter.type = 'lowpass';
+    const gain = ctx.createGain(); gain.gain.value = 0;
+    let tail;
+    if (this.settings.mode === 'mono') { tail = gain; }
+    else if (this.settings.mode === 'stereo') {
+      const pan = ctx.createStereoPanner(); gain.connect(pan); tail = pan;
+    } else {
+      const panner = ctx.createPanner();
+      panner.panningModel = 'HRTF'; panner.distanceModel = 'linear'; panner.refDistance = 1; panner.maxDistance = 1e6;
+      gain.connect(panner); tail = panner;
+    }
+    src.connect(filter); filter.connect(gain); tail.connect(ctx.destination);
+    const c = { id: msg.id, src, filter, gain, panner: tail, vol: msg.vol, ctx };
+    this.client.set(msg.id, c);
+    this._applyParams(c, msg, true);
+    src.start();
+    src.onended = () => { if (!msg.loop) this.clientStop({ id: msg.id }); };
+    this._refreshIndicator();
+  }
+  _applyParams(c, msg, ramp) {
+    c.vol = msg.vol;
+    const t = c.ctx.currentTime;
+    const target = msg.vol * this.settings.volume;
+    c.gain.gain.setTargetAtTime(Math.max(0.0001, target), t, ramp ? 0.15 : 0.02); // suaviza ~150 ms
+    c.filter.frequency.setTargetAtTime(msg.cutoff || 18000, t, 0.15);
+    if (this.settings.mode === 'stereo' && c.panner.pan) c.panner.pan.setTargetAtTime(Math.sin(msg.dir || 0), t, 0.15);
+    if (this.settings.mode === 'hrtf' && c.panner.positionX) {
+      c.panner.positionX.setTargetAtTime(Math.sin(msg.dir || 0), t, 0.15);
+      c.panner.positionZ.setTargetAtTime(-Math.cos(msg.dir || 0), t, 0.15);
+    }
+    c.dir = msg.dir || 0;
+    this._refreshIndicator();
+  }
+  clientStop(msg) {
+    const ids = msg.id === '*' ? [...this.client.keys()] : [msg.id];
+    for (const id of ids) {
+      const c = this.client.get(id); if (!c) continue;
+      const t = c.ctx.currentTime;
+      c.gain.gain.setTargetAtTime(0.0001, t, 0.12);
+      setTimeout(() => { try { c.src.stop(); } catch (e) {} }, 500);
+      this.client.delete(id);
+    }
+    this._refreshIndicator();
+  }
+  spatialCtx() {
+    if (!this._ctx) this._ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (this._ctx.state === 'suspended') this._ctx.resume().catch(() => {});
+    return this._ctx;
+  }
+  setMode(m) { this.settings.mode = m; this.clientStop({ id: '*' }); }
+  setVolume(v) { this.settings.volume = v; for (const [, c] of this.client) c.gain.gain.setTargetAtTime(c.vol * v, c.ctx.currentTime, 0.05); }
+  setMuted(m) { this.settings.muted = m; if (m) this.clientStop({ id: '*' }); }
+  _refreshIndicator() {
+    if (this.settings.indicator) App.ui?.refreshSoundIndicator([...this.client.values()].map(c => ({ dir: c.dir || 0, vol: c.vol })));
+    else App.ui?.refreshSoundIndicator([]);
+  }
+}
+
+// ângulo a partir do "norte" (topo do mapa) do ponto `from` — quem ouve está em from
+function angleFrom(target, from) {
+  return Math.atan2(target.x - from.x, from.y - target.y);
+}

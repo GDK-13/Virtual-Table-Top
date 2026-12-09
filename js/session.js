@@ -1,0 +1,219 @@
+// session.js — checklist de conexão, queda/reconexão, espectador, reações, backup,
+// transferência de assets (asset.*) e modo "Ver como…"
+import { App, now, blobToB64, b64ToBlob, throttle } from './util.js';
+
+const CHUNK = 16 * 1024;
+
+// ================= transferência de assets =================
+class Assets {
+  constructor(isHost) {
+    this.isHost = isHost;
+    this._imgCache = new Map();  // hash -> HTMLImageElement
+    this._urlCache = new Map();  // hash -> objectURL
+    this._inflight = new Map();  // hash -> {chunks:[], n, resolve[]}
+    this._waiters = new Map();   // hash -> [cb]
+    this._requested = new Set();
+    this._sendQueue = [];
+    this._sending = false;
+  }
+
+  // ---------- imagens (render) ----------
+  async getImage(hash) {
+    if (!hash) return null;
+    if (this._imgCache.has(hash)) return this._imgCache.get(hash);
+    const rec = await App.storage.getAsset(hash);
+    if (!rec) return null;
+    const img = new Image();
+    img.src = URL.createObjectURL(rec.blob);
+    await img.decode?.().catch?.(() => {}) || new Promise(r => { img.onload = r; img.onerror = r; });
+    this._imgCache.set(hash, img);
+    App.render?.dirty();
+    return img;
+  }
+  imageSync(hash) { return this._imgCache.get(hash) || null; }
+  async getUrl(hash) {
+    if (!hash) return '';
+    if (this._urlCache.has(hash)) return this._urlCache.get(hash);
+    const rec = await App.storage.getAsset(hash);
+    if (!rec) return '';
+    const u = URL.createObjectURL(rec.blob);
+    this._urlCache.set(hash, u);
+    return u;
+  }
+  getUrlSync(hash) { return this._urlCache.get(hash) || ''; }
+  async waitAsset(hash, cb) {
+    const rec = await App.storage.getAsset(hash);
+    if (rec) { cb && cb(); return; }
+    if (!this._waiters.has(hash)) this._waiters.set(hash, []);
+    this._waiters.get(hash).push(() => cb && cb());
+  }
+
+  // ---------- cliente: pede o que falta ----------
+  async requestNeeded() {
+    if (this.isHost) return;
+    const need = [];
+    for (const h of App.state.requiredHashes()) {
+      if (this._requested.has(h)) continue;
+      const rec = await App.storage.getAsset(h);
+      if (!rec) { need.push(h); this._requested.add(h); }
+      else this._have([h]);
+    }
+    // variante de mapa pequena também conta como o mesmo hash no cache do cliente
+    if (need.length) App.net.send({ k: 'asset.need', hashes: need });
+  }
+  async _have(hashes) { App.net.send({ k: 'asset.have', hashes }); }
+
+  // ---------- host: envio em blocos com prioridade baixa ----------
+  async sendAsset(connId, hash, onDone) {
+    this._sendQueue.push({ connId, hash, onDone });
+    this._pump();
+  }
+  async _pump() {
+    if (this._sending) return;
+    this._sending = true;
+    while (this._sendQueue.length) {
+      const job = this._sendQueue.shift();
+      try { await this._sendOne(job); } catch (e) {}
+      await new Promise(r => setTimeout(r, 30)); // prioridade baixa: não atrapalha áudio/movimento
+    }
+    this._sending = false;
+  }
+  async _sendOne({ connId, hash, onDone }) {
+    let rec = await App.storage.getAsset(hash);
+    if (!rec && hash.endsWith('-s')) {
+      // variante pequena ausente: envia o conteúdo da imagem original com o hash pedido
+      const orig = await App.storage.getAsset(hash.slice(0, -2));
+      if (orig) rec = { ...orig, hash };
+    }
+    if (!rec) return;
+    const part = App.state.part(connId);
+    if (part?.assets.has(hash)) { onDone && onDone(); return; }
+    const b64 = await blobToB64(rec.blob);
+    const raw = b64.split(',')[1];
+    const n = Math.ceil(raw.length / CHUNK);
+    for (let i = 0; i < n; i++) {
+      App.net.send(connId, { k: 'asset.chunk', hash, i, n, d: raw.substr(i * CHUNK, CHUNK) });
+      await new Promise(r => setTimeout(r, 12));
+    }
+    if (onDone) onDone();
+  }
+
+  // ---------- cliente: recebe blocos ----------
+  async onChunk(msg) {
+    let f = this._inflight.get(msg.hash);
+    if (!f) { f = { chunks: new Array(msg.n).fill(null), n: msg.n }; this._inflight.set(msg.hash, f); }
+    f.chunks[msg.i] = msg.d;
+    const done = f.chunks.every(c => c != null);
+    const progress = f.chunks.filter(c => c != null).length / f.n;
+    App.ui?.setAssetProgress(msg.hash, progress);
+    if (!done) return;
+    this._inflight.delete(msg.hash);
+    const raw = f.chunks.join('');
+    const rec = await App.storage.getAsset(msg.hash);
+    if (!rec) {
+      const blob = b64ToBlob('data:application/octet-stream;base64,' + raw);
+      // tipo: guarda como está; imagens/áudios são detectados pelo uso
+      const kind = /\.(mp3|ogg|wav)$/i.test(msg.hash) ? 'audio' : 'image';
+      await App.storage.putAssetRaw(msg.hash, blob, kind);
+    }
+    this._have([msg.hash]);
+    for (const cb of this._waiters.get(msg.hash) || []) cb();
+    this._waiters.delete(msg.hash);
+    App.ui?.setAssetProgress(msg.hash, null);
+    App.ui?.refreshAssetStates?.();
+  }
+}
+
+// ================= sessão =================
+export class Session {
+  constructor(isHost) {
+    this.isHost = isHost;
+    this._hbTimer = setInterval(() => this.heartbeat(), 5000);
+    this._backupTimer = setInterval(() => this.autoBackup(), 60000);
+    this._lastBackup = now();
+    this._wakeLock = null;
+    this.viewAs = null;        // connId | 'group' | null (mestre)
+    this.lastSentLog = new Map(); // connId -> {tokens:[], walls:[]} (painel Comparar)
+    this._spectatorCount = 0;
+  }
+
+  // ---------- heartbeat (mestre vigia; cliente manda) ----------
+  heartbeat() {
+    if (this.isHost && App.net) {
+      for (const [connId, part] of App.state.participants) {
+        if (now() - part.lastPong > 15000) {
+          if (part.connected) {
+            part.connected = false;
+            App.ui?.toast(`${part.name} desconectou`, 'warn');
+            if (App.state.campaign?.settings?.warnDisconnect !== false) App.audio?.playLocalWarn?.();
+            App.ui?.refreshPlayers();
+            this.refreshChecklist();
+          }
+        }
+      }
+    } else if (!this.isHost && App.net?.conn) {
+      App.net.send({ k: 'hb', t0: now(), rtt: App.clock?._rtt ?? null });
+    }
+  }
+  onAnyMessage(connId) { const p = App.state.part(connId); if (p) p.lastPong = now(); }
+
+  // ---------- espectadores ----------
+  canSpectatorJoin() {
+    let n = 0;
+    for (const [, p] of App.state.participants) if (p.role === 'spectator' && p.connected) n++;
+    return n < 4;
+  }
+
+  // ---------- checklist ----------
+  refreshChecklist() { App.ui?.refreshChecklist?.(); }
+  onAssetArrived(connId, hashes) {
+    const sc = App.state.scene();
+    const part = App.state.part(connId);
+    if (part && sc) part.hasMap = part.assets.has(sc.mapAsset) || part.assets.has(sc.mapAsset + '-s') || !sc.mapAsset;
+    this.refreshChecklist();
+    App.spatial?.touch?.();
+  }
+
+  // ---------- backup ----------
+  autoBackup() {
+    if (!this.isHost || !App.state.campaign) return;
+    const st = App.state.campaign.settings;
+    if (!st.backupOn) return;
+    if (now() - this._lastBackup >= (st.backupEveryMin || 30) * 60000) {
+      this._lastBackup = now();
+      App.storage.backupNow('auto');
+    }
+  }
+  markBackupDone() { this._lastBackup = now(); }
+
+  // ---------- wake lock ----------
+  async keepAwake() {
+    try {
+      if ('wakeLock' in navigator) {
+        this._wakeLock = await navigator.wakeLock.request('screen');
+        this._wakeLock.addEventListener?.('release', () => {});
+      }
+    } catch (e) {}
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState === 'visible' && !this.isHost && App.net && !App.net.conn) {
+        App.ui?.toast('Conexão perdida enquanto a tela estava bloqueada — reconectando…', 'warn');
+      }
+      if (document.visibilityState === 'visible') this.keepAwake();
+    });
+  }
+
+  // ---------- modo Ver como… ----------
+  setViewAs(target) { // null | 'group' | connId
+    this.viewAs = target;
+    App.ui?.refreshViewAs();
+    App.render?.dirty();
+    App.spatial?.setGmListen?.(target);
+  }
+  viewAsPart() {
+    if (!this.viewAs || this.viewAs === 'group') return null;
+    return App.state.part(this.viewAs);
+  }
+  logSent(connId, tokens, walls) { this.lastSentLog.set(connId, { tokens, walls, t: now() }); }
+}
+
+export { Assets };
