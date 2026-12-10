@@ -81,11 +81,15 @@ export class Fog {
     const keys = new Set(['shared', 'gmview']);
     if (sc.fog.scope === 'individual') for (const [, p] of App.state.participants) if (p.playerId) keys.add(p.playerId);
     const stamp = uid('st');
+    const cache = new Map(); // o polígono de um token é calculado uma vez, mesmo usado em várias chaves (shared, gmview, jogadores)
     for (const key of keys) {
       const polys = [];
       for (const tok of this.visionTokens(key)) {
         const R = tok.vision * sc.grid.size;
-        polys.push(Fog.visPolygon({ x: tok.x, y: tok.y }, segs, R));
+        const ck = tok.id + '|' + tok.x + '|' + tok.y + '|' + R;
+        let poly = cache.get(ck);
+        if (!poly) { poly = Fog.visPolygon({ x: tok.x, y: tok.y }, segs, R); cache.set(ck, poly); }
+        polys.push(poly);
       }
       this.vis.set(key, { polys, stamp });
       this._updateExplored(key, polys);
@@ -109,6 +113,7 @@ export class Fog {
     this.ensureCanvases();
     if (!this.explored.has(key)) {
       const c = mkCanvas(this.maskW, this.maskH);
+      c.getContext('2d', { willReadFrequently: true }); // pointExplored lê pixels com frequência: evita leitura lenta da GPU
       // restaura do persistido
       const sc = this.scene();
       const saved = sc.fog.explored?.[key];
@@ -144,12 +149,18 @@ export class Fog {
     const sc = this.scene();
     for (const op of sc.fog.painted || []) if (op.reveal) this._paintOp(ctx, op);
     c._rev = (c._rev || 0) + 1;
-    this._saveExplored(key);
+    this._saveExploredSoon(key);
+  }
+  _saveExploredSoon(key) { // converter o canvas em PNG a cada recálculo pesa: salva no máximo a cada 2,5 s
+    this._soonKeys = this._soonKeys || new Set(); this._soonKeys.add(key);
+    if (this._soonTimer) return;
+    this._soonTimer = setTimeout(() => { this._soonTimer = null; const ks = [...this._soonKeys]; this._soonKeys.clear(); for (const k of ks) this._saveExplored(k); }, 2500);
   }
   _saveExplored(key) {
     const sc = this.scene(); if (!sc) return;
     if (!sc.fog.explored) sc.fog.explored = {};
-    const data = this.explored.get(key)?.toDataURL('image/png');
+    const cv = this.explored.get(key); if (!cv) return; // máscara descartada (troca de cena): não apaga o que está salvo
+    const data = cv.toDataURL('image/png');
     if (data !== sc.fog.explored[key]) {
       sc.fog.explored[key] = data;
       this.exploredSeq.set(key, (this.exploredSeq.get(key) || 0) + 1);

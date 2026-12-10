@@ -46,7 +46,10 @@ export class Tokens {
   }
   libAddItem(item) {
     const lib = App.state.campaign.tokenLib;
-    const it = { id: uid('lib'), name: item.name || 'Token', folderId: item.folderId || null, img: item.img || null, size: item.size || 1, vision: item.vision || 0 };
+    const it = { id: uid('lib'), name: item.name || 'Token', folderId: item.folderId || null, img: item.img || null, size: item.size || 1, vision: item.vision || 0,
+      // o token da biblioteca leva o resto do modelo (sons, auras, barras…); donos nunca
+      nameVisible: item.nameVisible !== false, visibility: item.visibility || 'visible', arrow: !!item.arrow, rotation: item.rotation || 0, type: item.type || 'normal',
+      conditions: deepClone(item.conditions || []), auras: deepClone(item.auras || []), sounds: deepClone(item.sounds || []), bars: deepClone(item.bars || []) };
     lib.items.push(it); App.state.markDirty(); return it;
   }
   libDeleteItem(id) { const lib = App.state.campaign.tokenLib; lib.items = lib.items.filter(i => i.id !== id); App.state.markDirty(); }
@@ -60,7 +63,8 @@ export class Tokens {
     const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (\\d+)$`);
     let max = 0;
     for (const t of sc.tokens) { const m = re.exec(t.name); if (m) max = Math.max(max, +m[1]); }
-    return max ? `${base} ${max + 1}` : `${base} 1`;
+    if (max) return `${base} ${max + 1}`;
+    return sc.tokens.some(t => t.name === base) ? `${base} 2` : `${base} 1`; // já existe um "Goblin" sem número: o novo é o 2
   }
   placeFromLib(item, x, y) {
     const t = newToken(x, y, item);

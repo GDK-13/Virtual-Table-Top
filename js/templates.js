@@ -48,7 +48,7 @@ export class Templates {
 
   _send(t) {
     const nowT = performance.now();
-    if (nowT - this._lastSend < 66 && !t.pinned) return; // limite 15/s
+    if (nowT - this._lastSend < 66 && !t.pinned) { clearTimeout(this._tSend); this._tSend = setTimeout(() => this._send(t), 70); return; } // limite 15/s, sem perder o último envio
     this._lastSend = nowT;
     const msg = { k: 'template.show', id: t.id, shape: t.shape, x: t.x, y: t.y, size: t.size, angle: t.angle, by: t.by, gm: t.gm, pinned: t.pinned };
     if (App.state.isHost) App.state.broadcast(msg);
@@ -61,6 +61,8 @@ export class Templates {
 
   // recebido pela rede (jogador/mestre veem gabaritos dos outros)
   remoteShow(msg) {
+    if (![msg.x, msg.y, msg.size, msg.angle].every(Number.isFinite) || !['circle', 'cone', 'square'].includes(msg.shape)) return;
+    msg = { ...msg, size: clamp(msg.size, 0.1, 60) }; // tamanho absurdo travaria o cálculo de células
     let t = this.active.find(a => a.id === msg.id);
     if (!t) { t = { id: msg.id }; this.active.push(t); }
     Object.assign(t, msg);

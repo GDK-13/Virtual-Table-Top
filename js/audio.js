@@ -72,6 +72,19 @@ export class AudioEngine {
     App.state.markDirty();
     App.ui?.refreshAudioPanel();
   }
+  _persistAudio() { // lista de faixas e efeitos salva na campanha (excluir antes só valia até recarregar)
+    App.state.campaign.audio = App.state.campaign.audio || { tracks: [], sfx: [] };
+    App.state.campaign.audio.tracks = this.tracks.map(t => ({ id: t.id, name: t.name, hash: t.hash }));
+    App.state.campaign.audio.sfx = this.sfx.map(s => ({ id: s.id, name: s.name, hash: s.hash }));
+    App.state.markDirty();
+  }
+  removeTrack(i) {
+    if (i < 0 || i >= this.tracks.length) return;
+    this.tracks.splice(i, 1);
+    if (this.current === i) this.current = -1; else if (this.current > i) this.current--; // o índice da faixa tocando acompanha a lista
+    this._persistAudio();
+  }
+  removeSfx(id) { this.sfx = this.sfx.filter(x => x.id !== id); this._persistAudio(); }
   trackUrl(i) { return App.assets.getUrlSync(this.tracks[i].hash); }
 
   async play(i) {
@@ -90,17 +103,22 @@ export class AudioEngine {
     el.loop = this.repeat && this.tracks.length === 1;
     el.onended = () => { if (this.repeat || this.shuffle) this.next(); else this.broadcastState(); };
     const src = el._src || (el._src = this.ctx.createMediaElementSource(el));
-    if (!el._connected) { src.connect(this.musicGain); el._connected = true; }
-    const t = this.ctx.currentTime;
+    if (!el._gain) { // a cadeia nasce com ganho (sem "estalo" de volume cheio no início)
+      el._gain = this.ctx.createGain(); el._gain.gain.value = 0.0001;
+      src.connect(el._gain); el._gain.connect(this.musicGain);
+    }
+    clearTimeout(el._pauseT); // um pause agendado de uma troca anterior não pode calar esta faixa
+    el._gain.gain.cancelScheduledValues(this.ctx.currentTime);
+    el._gain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
     el.volume = 1;
     try { await el.play(); } catch (e) {}
-    el._gain = el._gain || this.ctx.createGain();
-    src.disconnect(); src.connect(el._gain); el._gain.connect(this.musicGain);
+    const t = this.ctx.currentTime;
     el._gain.gain.setValueAtTime(0.0001, t);
     el._gain.gain.linearRampToValueAtTime(1, t + 2); // fade in / crossfade 2 s
     if (prev && !prev.paused) {
-      if (prev._gain) { prev._gain.gain.setValueAtTime(prev._gain.gain.value, t); prev._gain.gain.linearRampToValueAtTime(0.0001, t + 2); }
-      setTimeout(() => { prev.pause(); }, 2100);
+      if (prev._gain) { prev._gain.gain.cancelScheduledValues(t); prev._gain.gain.setValueAtTime(prev._gain.gain.value, t); prev._gain.gain.linearRampToValueAtTime(0.0001, t + 2); }
+      clearTimeout(prev._pauseT);
+      prev._pauseT = setTimeout(() => { prev.pause(); }, 2100);
     }
     this._activeEl = 1 - this._activeEl;
     this.current = i;
@@ -110,8 +128,8 @@ export class AudioEngine {
   pause() { const el = this._els[this._activeEl]; if (el) el.pause(); this.broadcastState(); }
   resume() { const el = this._els[this._activeEl]; if (el) el.play().catch(() => {}); this.broadcastState(); }
   playing() { const el = this._els[this._activeEl]; return !!(el && !el.paused); }
-  pauseMusic() { this.pause(); } // usado pela pausa do intervalo
-  resumeMusic() { this.resume(); }
+  pauseMusic() { if (this.playing()) { this._pausedByBreak = true; this.pause(); } } // usado pela pausa do intervalo
+  resumeMusic() { if (this._pausedByBreak) { this._pausedByBreak = false; this.resume(); } } // só retoma o que o intervalo pausou
   next() {
     if (!this.tracks.length) return;
     let i;

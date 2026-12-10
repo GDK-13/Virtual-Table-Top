@@ -88,3 +88,9 @@ vtt/
 - Se o mestre fechar a aba, a sessão cai; ao reabrir a mesma sala, os jogadores reconectam sozinhos.
 - Dados de sites podem ser apagados pelo navegador após dias sem uso (Safari/iOS): exporte o `.vtt.zip` com frequência — o botão fica no menu do mestre e há lembrete ao zerar o relógio.
 - A validação do modo Radmin (injeção de candidato ICE) deve ser testada com 2 PCs na mesma rede antes de depender dela na sessão.
+
+## Testes
+
+`node tests/run.mjs` roda testes rápidos (dados e som espacial) sem navegador.
+
+`node tests/sim/run.mjs` roda a simulação host + jogadores + espectador (workers com rede falsa e Web Audio simulado; `LAT=120` muda a latência).

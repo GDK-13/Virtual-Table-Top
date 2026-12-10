@@ -106,7 +106,7 @@ export class Input {
         const d = dist(a.x, a.y, b.x, b.y);
         const g = this.grid();
         g.size = clamp(Math.round(d / this._calibrate.n), 8, 2000);
-        App.state.markDirty(); App.render.dirty();
+        App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty();
         App.ui?.toast(`Célula calibrada: ${g.size}px`, 'ok');
         this._calibrate = null;
       } else if (this._calibrate.pts.length >= 2) {
@@ -214,7 +214,7 @@ export class Input {
     } else {
       const walls = App.state.view.walls || [];
       for (const w of walls) {
-        if (w.kind !== 'door') continue;
+        if (w.kind !== 'door' && !(w.kind === 'secret' && w.revealed)) continue; // porta secreta revelada também abre
         for (const s of w.segs) {
           const mid = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 };
           if (dist(mid.x, mid.y, p.x, p.y) < this.grid().size * 0.4) {
@@ -271,7 +271,12 @@ export class Input {
     d.moved = true;
     const g = this.grid();
     let x = p.x, y = p.y;
-    if (!e.altKey) { x = snapC(x, g.size, g.offX % g.size); y = snapC(y, g.size, g.offY % g.size); } // Alt desliga o encaixe
+    if (!e.altKey) { // Alt desliga o encaixe. Tamanho ímpar (ou menor que 1): centro da célula; par: vértice
+      const n = Math.round(d.token?.size || 1), center = n % 2 === 1 || (d.token?.size || 1) < 1;
+      const sx = snapC(x, g.size, (g.offX % g.size) + (center ? g.size / 2 : 0));
+      const sy = snapC(y, g.size, (g.offY % g.size) + (center ? g.size / 2 : 0));
+      x = sx; y = sy;
+    }
     if (this.isGm()) {
       const t = App.tokens.byId(d.id); if (!t) return;
       t.x = x; t.y = y;
@@ -494,6 +499,8 @@ export class Input {
         App.state.markDirty();
       }
       this._draft = null;
+    } else if (d.type === 'fogbrush') {
+      this._draft = null; // soltou o botão: o pincel para (antes continuava pintando ao passar o mouse)
     } else if (d.type === 'fogrect') {
       // segundo clique termina (tratado em _fogDown); mantém rascunho
     }
@@ -509,6 +516,7 @@ export class Input {
     if (k === 'escape') {
       if (App.session?.viewAs) { App.session.setViewAs(null); return; }
       if (this._draft) { this._cancelDrafts(); return; }
+      if (!this.isGm()) App.tokens.select([]);
       App.ui?.closeMenus?.();
       return;
     }
@@ -518,9 +526,9 @@ export class Input {
       if (k === 'escape') App.tokens.select([]);
       return;
     }
-    if (e.altKey && /^[1-9]$/.test(k)) { // marcadores de câmera
+    if (e.altKey && /^Digit[1-9]$/.test(e.code)) { // marcadores de câmera (e.code: não depende do layout nem do Alt)
       e.preventDefault();
-      const mk = App.state.scene().markers[+k - 1];
+      const mk = App.state.scene().markers[+e.code.slice(5) - 1];
       if (mk) { App.render.panTo(mk.x, mk.y, mk.zoom); App.ui.toast(`Marcador: ${mk.name}`, 'info', 1200); }
       return;
     }

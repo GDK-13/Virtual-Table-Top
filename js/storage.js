@@ -64,8 +64,14 @@ export const allAssets = async () => { const r = await tx('assets', 'readonly', 
 export async function requestPersist() { try { if (navigator.storage?.persist) return await navigator.storage.persist(); } catch (e) {} return false; }
 
 // ---------- campanha ----------
-const _saveDebounced = (() => { let t = null; return (camp) => { clearTimeout(t); t = setTimeout(async () => { if (camp) await kvSet('campaign', camp); }, 1000); }; })();
-export function autosave(campaign) { _saveDebounced(campaign); }
+let _pendingCamp = null, _saveTimer = null;
+function _flushSave() { clearTimeout(_saveTimer); const c = _pendingCamp; _pendingCamp = null; if (c) return kvSet('campaign', c); }
+export function autosave(campaign) { _pendingCamp = campaign; clearTimeout(_saveTimer); _saveTimer = setTimeout(_flushSave, 1000); }
+// fechar/esconder a aba logo após uma alteração não perde o último segundo
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _flushSave(); });
+  window.addEventListener('pagehide', () => { _flushSave(); });
+}
 export const loadCampaign = () => kvGet('campaign');
 
 // ---------- .vtt.zip ----------

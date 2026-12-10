@@ -398,7 +398,7 @@ export class UI {
       status.textContent = `Mapa: ${img.w}×${img.h}px (reduzido p/ celulares: automático)`;
       this.refreshScenes();
     });
-    const remove = el('button', { class: 'btn warn', onclick: async () => { if (await this.confirm('Remover o mapa da cena?')) { sc.mapAsset = null; sc.mapW = sc.mapH = 0; App.state.markDirty(); App.render.dirty(); ov.remove(); } } }, 'Remover mapa');
+    const remove = el('button', { class: 'btn warn', onclick: async () => { if (await this.confirm('Remover o mapa da cena?')) { sc.mapAsset = null; sc.mapW = sc.mapH = 0; App.fog.resetMasks(); App.state.markDirty(); App.state.hostPrepareScene(sc.id); App.render.dirty(); ov.remove(); } } }, 'Remover mapa'); // avisa os jogadores (antes só o mestre via a mudança)
     const ov = this.modal('Mapa da cena', el('div', { class: 'col' },
       el('p', { class: 'hint' }, 'PNG, JPG ou WebP. Acima de 4096 px é redimensionado automaticamente.'),
       file, status, remove));
@@ -420,11 +420,11 @@ export class UI {
       this.promptText('Quantas células há entre os dois pontos?', '10').then(n => { App.input._calibrate.n = parseFloat(n) || 10; });
     } }, 'Calibrar (2 pontos)');
     const ov = this.modal('Grade', el('div', { class: 'col' },
-      num('Tamanho da célula (px)', g.size, v => g.size = Math.max(8, v), 5),
-      num('Deslocamento X (px)', g.offX, v => g.offX = v),
-      num('Deslocamento Y (px)', g.offY, v => g.offY = v),
+      num('Tamanho da célula (px)', g.size, v => { g.size = Math.max(8, v); App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty(); }, 5),
+      num('Deslocamento X (px)', g.offX, v => { g.offX = v; App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty(); }),
+      num('Deslocamento Y (px)', g.offY, v => { g.offY = v; App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty(); }),
       el('label', { class: 'gridrow' }, el('span', {}, 'Unidade'), unit),
-      num('Escala (unidades por célula)', g.scale, v => g.scale = v || 1, 0.5),
+      num('Escala (unidades por célula)', g.scale, v => { g.scale = v || 1; App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty(); }, 0.5),
       cal,
       el('p', { class: 'hint' }, 'Padrão: 1 célula = 1,5 m. A calibragem mede dois pontos e ajusta o tamanho da célula.'),
     ));
@@ -436,7 +436,7 @@ export class UI {
     pane.innerHTML = '';
     const lib = App.state.campaign.tokenLib;
     const search = el('input', { class: 'inp', placeholder: 'Buscar por nome…', value: App.tokens.libFilter });
-    search.addEventListener('input', () => { App.tokens.libFilter = search.value; this.refreshTokensLib(); });
+    search.addEventListener('input', () => { App.tokens.libFilter = search.value; this._refocusSearch = true; this.refreshTokensLib(); });
     const folderSel = el('select', { class: 'inp' }, el('option', { value: '' }, 'Todas as pastas'));
     lib.folders.forEach(f => folderSel.appendChild(el('option', { value: f.id, selected: App.tokens.libFolder === f.id ? true : null }, f.name)));
     folderSel.addEventListener('change', () => { App.tokens.libFolder = folderSel.value || null; this.refreshTokensLib(); });
@@ -473,6 +473,10 @@ export class UI {
     grid.querySelectorAll('.token-card').forEach(c => {
       c.addEventListener('dragover', (e) => e.preventDefault());
     });
+    if (this._refocusSearch) { // a lista é redesenhada a cada tecla: devolve o foco ao campo de busca
+      this._refocusSearch = false;
+      search.focus(); search.setSelectionRange(search.value.length, search.value.length);
+    }
   }
   moveLibItem(item, x = 120, y = 120) {
     const lib = App.state.campaign.tokenLib;
@@ -483,7 +487,7 @@ export class UI {
 
   // ================= diálogo de token =================
   async tokenDialog(token, atPos = null, isLib = false) {
-    const t = token || { name: 'Novo token', nameVisible: true, img: null, size: 1, owners: [], visibility: 'visible', vision: 0, conditions: [], rotation: 0, arrow: false, auras: [], sounds: [], type: 'normal', locked: false };
+    const t = token ? deepClone(token) : { name: 'Novo token', nameVisible: true, img: null, size: 1, owners: [], visibility: 'visible', vision: 0, conditions: [], rotation: 0, arrow: false, auras: [], sounds: [], type: 'normal', locked: false };
     const players = App.state.campaign.players;
     const body = el('div', { class: 'col' });
     const nameInp = el('input', { class: 'inp', value: t.name });
@@ -563,6 +567,8 @@ export class UI {
           inp.addEventListener('change', async () => {
             const file = inp.files[0]; if (!file) return;
             if (file.size > 2 * 1024 * 1024) { this.toast('Sons de token: máximo de 2 MB.', 'warn'); return; }
+            try { const ctx = await App.audio.ensureCtx(); await ctx.decodeAudioData(await file.arrayBuffer()); } // confere se o navegador decodifica
+            catch (e) { this.toast('Não consegui ler este áudio (use MP3, OGG ou WAV).', 'warn'); return; }
             const rec = await App.storage.putAsset(file, 'audio', { name: file.name });
             s.hash = rec.hash;
             drawSounds();
@@ -650,14 +656,15 @@ export class UI {
         t.visibility = visSel.value; t.vision = parseFloat(visionInp.value) || 0;
         t.arrow = arrow.checked; t.rotation = parseFloat(rot.value) || 0; t.type = typeSel.value;
         t.img = imgHash;
+        if (token) Object.assign(token, t); // só ao salvar (Cancelar descarta as edições)
         ov.remove();
         if (isLib) { App.state.markDirty(); this.refreshTokensLib(); return; }
-        if (token) { App.state.hostUpdateTokens([t]); }
+        if (token) { App.state.hostUpdateTokens([token]); }
         else if (atPos) {
           const { newToken } = await import('./tokens.js');
           App.state.hostAddToken(newToken(atPos.x, atPos.y, t)); // push + broadcast + invalida névoa
         } else {
-          App.tokens.libAddItem({ name: t.name, img: t.img, size: t.size, vision: t.vision, folderId: App.tokens.libFolder });
+          App.tokens.libAddItem({ name: t.name, img: t.img, size: t.size, vision: t.vision, folderId: App.tokens.libFolder, nameVisible: t.nameVisible, visibility: t.visibility, arrow: t.arrow, rotation: t.rotation, type: t.type, conditions: t.conditions, auras: t.auras, sounds: t.sounds, bars: t.bars });
         }
         this.refreshTokensLib();
       } }, 'Salvar'),
@@ -796,7 +803,7 @@ export class UI {
         trackList.appendChild(el('div', { class: `row ${i === A.current ? 'active-row' : ''}` },
           el('span', { class: 'grow ellipsis', onclick: () => A.play(i) }, `${i + 1}. ${t.name}`),
           el('button', { class: 'ibtn', title: 'Tocar', onclick: () => A.play(i) }, '▶'),
-          el('button', { class: 'ibtn warn', onclick: () => { A.tracks.splice(i, 1); drawTracks(); } }, '🗑')));
+          el('button', { class: 'ibtn warn', onclick: () => { A.removeTrack(i); drawTracks(); } }, '🗑')));
       });
       if (!A.tracks.length) trackList.appendChild(el('span', { class: 'hint' }, 'Nenhuma faixa carregada.'));
     };
@@ -808,7 +815,7 @@ export class UI {
         sfxList.appendChild(el('div', { class: 'row' },
           el('span', { class: 'grow ellipsis' }, s.name),
           el('button', { class: 'ibtn', onclick: () => A.playSfx(s.id) }, '▶'),
-          el('button', { class: 'ibtn warn', onclick: () => { A.sfx = A.sfx.filter(x => x.id !== s.id); drawSfx(); } }, '🗑')));
+          el('button', { class: 'ibtn warn', onclick: () => { A.removeSfx(s.id); drawSfx(); } }, '🗑')));
       });
       if (!A.sfx.length) sfxList.appendChild(el('span', { class: 'hint' }, 'Nenhum efeito carregado.'));
     };
@@ -944,8 +951,8 @@ export class UI {
       !isGm ? el('button', { class: 'btn small', onclick: () => this.macroDialog() }, '+ Macro') : null,
       macros,
       isGm ? el('button', { class: 'btn small', onclick: () => App.dice.exportHistory() }, 'Exportar histórico') : null,
-      isGm ? el('h4', {}, 'Iniciativa') : null,
-      isGm ? el('div', { id: 'initiative-box' }) : null,
+      el('h4', {}, 'Iniciativa'), // o jogador também vê a ordem (o mestre já filtra tokens ocultos)
+      el('div', { id: 'initiative-box' }),
     );
     this.refreshRolls(); this.refreshMacros(); this.refreshInitiative();
   }
@@ -1030,7 +1037,7 @@ export class UI {
       const cell = (ok, txt, why = '') => el('span', { class: `ck ${ok ? 'ok' : 'bad'}`, title: ok ? '✓' : (why || 'pendência') }, ok ? '✓' : '✗', ' ' + txt);
       // sons de tokens visíveis da cena recebidos por este jogador
       const needed = new Set();
-      if (sc) for (const t of sc.tokens) {
+      if (sc && p.role !== 'spectator') for (const t of sc.tokens) { // espectador não recebe sons de token
         if (!App.state.canSeeToken(p, t)) continue;
         for (const s of t.sounds || []) if (s.hash) needed.add(s.hash);
       }
@@ -1216,7 +1223,9 @@ export class UI {
     const body = el('div', { class: 'col' });
     const draw = () => {
       body.innerHTML = '';
-      const bars = target.bars || [];
+      // relê o jogador a cada desenho: para o mestre, `target` é uma cópia que ficaria desatualizada após editar
+      const fresh = (isGm ? App.state.playersFor(null) : (App.state.view?.players || [])).find(x => x.id === target.id) || target;
+      const bars = fresh.bars || [];
       bars.forEach((b, i) => {
         const title = el('input', { class: 'inp tiny w80', value: b.title, disabled: !canEdit ? true : null });
         title.addEventListener('change', () => send({ action: 'update', bar: { id: b.id, title: title.value } }));
@@ -1376,9 +1385,9 @@ export class UI {
     pane.innerHTML = '';
     if (!App.state.isHost) {
       const sub = el('div', { class: 'row wrap' },
-        el('button', { class: 'btn tiny', onclick: () => { App.input._setToolRemote?.('tpl-circle'); } }, 'Círculo'),
-        el('button', { class: 'btn tiny', onclick: () => { App.input._setToolRemote?.('tpl-cone'); } }, 'Cone'),
-        el('button', { class: 'btn tiny', onclick: () => { App.input._setToolRemote?.('tpl-square'); } }, 'Cubo'));
+        el('button', { class: 'btn tiny', onclick: () => { App.main.setPlayerTool('tpl-circle'); } }, 'Círculo'),
+        el('button', { class: 'btn tiny', onclick: () => { App.main.setPlayerTool('tpl-cone'); } }, 'Cone'),
+        el('button', { class: 'btn tiny', onclick: () => { App.main.setPlayerTool('tpl-square'); } }, 'Cubo'));
       pane.append(el('p', { class: 'hint' }, 'Ferramenta de gabarito (origem e arraste):'), sub);
       // ferramenta do jogador: seleciona régua/gabarito
       const tools = el('div', { class: 'row wrap' },

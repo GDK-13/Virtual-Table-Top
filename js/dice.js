@@ -16,8 +16,11 @@ export function parseExpr(input) {
   function parseExpr() {
     let total = { type: 'sum', terms: [] };
     ws();
+    let neg = false;
+    if (exprPart[i] === '-' || exprPart[i] === '+') { neg = exprPart[i] === '-'; i++; }
     const first = parseTerm();
     if (!first) throw new Error('Expressão inválida');
+    if (neg) first.sign = -1;
     total.terms.push(first);
     for (;;) {
       ws();
@@ -113,11 +116,11 @@ export function rollAst({ ast, label }) {
       if (keep) {
         const kn = Math.min(keep.n, rolls.length);
         const dropCount = rolls.length - kn;
-        const s = keep.t === 'kh' ? idx.slice(0, dropCount) : idx.slice(-dropCount); // kh descarta menores; kl descarta maiores
+        const s = keep.t === 'kh' ? idx.slice(0, dropCount) : (dropCount > 0 ? idx.slice(-dropCount) : []); // kh descarta menores; kl descarta maiores (slice(-0) devolveria tudo)
         s.forEach(x => dropSet.add(x.j));
       } else {
         const dropCount = Math.min(drop.n, rolls.length - 1);
-        const s = drop.t === 'dl' ? idx.slice(0, dropCount) : idx.slice(-dropCount); // dl descarta menores; dh descarta maiores
+        const s = drop.t === 'dl' ? idx.slice(0, dropCount) : (dropCount > 0 ? idx.slice(-dropCount) : []); // dl descarta menores; dh descarta maiores
         s.forEach(x => dropSet.add(x.j));
       }
       rolls.forEach((r, j) => { if (dropSet.has(j)) r.kept = false; });
@@ -142,8 +145,8 @@ export class Dice {
       id: uid('roll'), expr: String(expr).trim(), label: r.label || label || '', roller: rollerName, byConnId: byConnId || 'gm',
       vis, t: now(),
       detail: r.parts, total: r.total,
-      nat20: r.parts.some(p => p.kind === 'dice' && p.faces === 20 && p.count === 1 && p.rolls[0]?.v === 20 && p.rolls.length === 1),
-      nat1: r.parts.some(p => p.kind === 'dice' && p.faces === 20 && p.count === 1 && p.rolls[0]?.v === 1 && p.rolls.length === 1),
+      nat20: r.parts.some(p => p.kind === 'dice' && p.faces === 20 && p.rolls.filter(x => x.kept).length === 1 && p.rolls.find(x => x.kept).v === 20),
+      nat1: r.parts.some(p => p.kind === 'dice' && p.faces === 20 && p.rolls.filter(x => x.kept).length === 1 && p.rolls.find(x => x.kept).v === 1),
     };
     return roll;
   }

@@ -197,8 +197,9 @@ export class Render {
     ctx.strokeStyle = 'rgba(160,170,210,0.18)';
     ctx.lineWidth = 1 / this.cam.zoom;
     ctx.beginPath();
-    for (let x = Math.floor(view.x0 / g) * g; x <= view.x1; x += g) { if (x < grid.offX % g - g) continue; ctx.moveTo(x, Math.max(0, view.y0)); ctx.lineTo(x, Math.min(mapH, view.y1)); }
-    for (let y = Math.floor(view.y0 / g) * g; y <= view.y1; y += g) { ctx.moveTo(Math.max(0, view.x0), y); ctx.lineTo(Math.min(mapW, view.x1), y); }
+    const ox = (grid.offX || 0) % g, oy = (grid.offY || 0) % g; // mesmo deslocamento do encaixe dos tokens
+    for (let x = Math.floor((view.x0 - ox) / g) * g + ox; x <= view.x1; x += g) { if (x < 0 || x > mapW) continue; ctx.moveTo(x, Math.max(0, view.y0)); ctx.lineTo(x, Math.min(mapH, view.y1)); }
+    for (let y = Math.floor((view.y0 - oy) / g) * g + oy; y <= view.y1; y += g) { if (y < 0 || y > mapH) continue; ctx.moveTo(Math.max(0, view.x0), y); ctx.lineTo(Math.min(mapW, view.x1), y); }
     ctx.stroke();
     ctx.restore();
   }
@@ -207,8 +208,9 @@ export class Render {
     return { x0: a.x - 100, y0: a.y - 100, x1: b.x + 100, y1: b.y + 100 };
   }
 
-  _drawAuras(ctx, t, grid) {
-    for (const a of t.auras || []) {
+  _drawAuras(ctx, t0, grid) {
+    const t = this.tokenPos(t0); // acompanha a animação de movimento
+    for (const a of t0.auras || []) {
       const r = a.radius * grid.size;
       if (r <= 0) continue;
       ctx.save();
@@ -296,7 +298,7 @@ export class Render {
         if (inst.tokenId === t.id) {
           ctx.setLineDash([8, 6]);
           ctx.strokeStyle = 'rgba(124,179,233,0.5)'; ctx.lineWidth = 1.5 / this.cam.zoom;
-          ctx.beginPath(); ctx.arc(p.x, p.y, inst.range * grid.size, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(0, 0, inst.range * grid.size, 0, Math.PI * 2); ctx.stroke(); // já estamos transladados para o token
           ctx.setLineDash([]);
           break;
         }

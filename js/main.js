@@ -82,7 +82,12 @@ class Main {
         App.state.campaign = camp;
         await storage.kvSet('campaign', camp);
         App.ui.toast(`Campanha "${camp.name}" importada.`, 'ok');
-        if (this.role === 'host' && App.state.scene()) { App.fog.resetMasks(); App.ui.buildTable(); }
+        if (this.role === 'host' && App.state.scene()) {
+          App.spatial?.stopAll?.();
+          if (App.audio) { App.audio.tracks = [...(camp.audio?.tracks || [])]; App.audio.sfx = [...(camp.audio?.sfx || [])]; App.audio.current = -1; } // a rádio acompanha a campanha importada
+          App.fog.resetMasks(); App.ui.buildTable(); App.fog.invalidate(true);
+          App.state.broadcastGrid(); // reenvia o estado novo aos jogadores conectados (antes ficavam com a cena antiga)
+        }
       } catch (e) { App.ui.toast('Falha ao importar: ' + e.message, 'err'); }
     });
     inp.click();
@@ -106,7 +111,7 @@ class Main {
           return;
         }
         const c = App.net.conns.get(connId);
-        if (c) c.meta.role = msg.role;
+        if (c) c.meta.role = msg.role === 'spectator' ? 'spectator' : 'player';
       }
       App.state.handleFromClient(connId, msg);
     };

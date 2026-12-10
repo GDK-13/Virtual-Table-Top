@@ -13,6 +13,7 @@ export class Spatial {
     this.lastAudit = new Map();  // instId -> Map(connId -> {vol, cutoff, dir, audible})  (painel de audibilidade)
     // cliente
     this.client = new Map();     // instId -> {nodes...}
+    this._pend = new Map();      // instId -> {cancel, last}  (construções assíncronas em andamento)
     this.settings = { mode: matchMedia('(pointer: coarse)').matches ? 'stereo' : 'hrtf', volume: 0.9, muted: false, indicator: false };
     if (isHost) setInterval(() => this.recalcAll(), 260);
   }
@@ -29,23 +30,25 @@ export class Spatial {
     this._dirty = true;
     this.gmLocalPlay(inst);
     this.recalcAll(true);
-    if (!inst.loop) inst._timeout = setTimeout(() => this.stop(inst.id), 60000);
+    if (this._gmListening) this._buildGmListen([inst]);
+    if (!inst.loop) { inst._timeout = setTimeout(() => this.stop(inst.id), 60000); this._scheduleEnd(inst); } // reserva de 60 s até saber a duração real
     return inst;
   }
 
   // ---------- áudio local do mestre (sem espacialização; ou a mistura do jogador no modo Ver como…) ----------
   async gmLocalPlay(inst) {
-    if (this._gmListenAs) return; // no modo Ver como… a mistura é a do jogador
+    if (this._gmListening) return; // no modo Ver como… a mistura é a do jogador
     try {
       const ctx = await App.audio.ensureCtx();
       const rec = await App.storage.getAsset(inst.hash); if (!rec) return;
       const buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer());
+      if (!this.active.has(inst.id) || this._gmListening) return; // parado (ou trocou de modo) enquanto decodificava
       const src = ctx.createBufferSource(); src.buffer = buf; src.loop = inst.loop;
-      const gain = ctx.createGain(); gain.gain.value = inst.vol * 0.7;
+      const gain = ctx.createGain(); gain.gain.value = this._paused ? 0 : inst.vol * 0.7;
       src.connect(gain); gain.connect(ctx.destination);
       src.start();
       this._gmLocal = this._gmLocal || new Map();
-      this._gmLocal.set(inst.id, { src, gain });
+      this._gmLocal.set(inst.id, { src, gain, base: inst.vol * 0.7 });
       src.onended = () => this._gmLocal?.delete(inst.id);
     } catch (e) {}
   }
@@ -55,31 +58,56 @@ export class Spatial {
   }
   // modo Ver como…: mestre ouve a mistura espacial daquele jogador
   setGmListen(target) {
-    for (const id of this._gmLocal?.keys() || []) this.gmLocalStop(id);
-    this._gmListen?.forEach((c) => { try { c.gain.gain.value = 0; c.src.stop(); } catch (e) {} });
+    for (const id of [...(this._gmLocal?.keys() || [])]) this.gmLocalStop(id);
+    for (const id of [...(this._gmListen?.keys() || [])]) this._stopGmListen(id);
     this._gmListen = new Map();
+    this._gmListening = !!target && this.isHost;
     this._gmListenAs = target ? (target === 'group' ? null : App.state.part(target)) : null;
-    if (!target || !this.isHost) return;
+    if (!this._gmListening) { // saiu do modo: volta a ouvir os sons ativos sem espacialização
+      if (this.isHost) for (const [, inst] of this.active) this.gmLocalPlay(inst);
+      return;
+    }
     this.recalcAll(true);
     this._buildGmListen();
   }
-  async _buildGmListen() {
+  _stopGmListen(id) {
+    const c = this._gmListen?.get(id);
+    if (c) { try { c.gain.gain.value = 0; c.src.stop(); } catch (e) {} this._gmListen.delete(id); }
+  }
+  async _buildGmListen(insts) {
     const part = this._gmListenAs;
     try {
       const ctx = await App.audio.ensureCtx();
-      for (const [id, inst] of this.active) {
+      const list = insts ? insts.map(i => [i.id, i]) : [...this.active];
+      for (const [id, inst] of list) {
+        if (this._gmListen.has(id)) continue;
         const r = part ? this.computeFor(part, inst) : { audible: true, vol: inst.vol, cutoff: 18000, dir: 0 };
         if (!r?.audible) continue;
         const rec = await App.storage.getAsset(inst.hash); if (!rec) continue;
         const buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer());
+        if (!this._gmListening || !this.active.has(id) || this._gmListen.has(id)) continue; // parou/mudou enquanto decodificava
         const src = ctx.createBufferSource(); src.buffer = buf; src.loop = inst.loop;
         const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = r.cutoff || 18000;
         const gain = ctx.createGain(); gain.gain.value = Math.max(0.001, r.vol * 0.8);
         const pan = ctx.createStereoPanner(); pan.pan.value = Math.sin(r.dir || 0);
         src.connect(filter); filter.connect(gain); gain.connect(pan); pan.connect(ctx.destination);
         src.start();
+        src.onended = () => { if (this._gmListen.get(id)?.src === src) this._gmListen.delete(id); };
         this._gmListen.set(id, { src, gain });
       }
+    } catch (e) {}
+  }
+  async _scheduleEnd(inst) { // som de uma vez: sai da lista quando termina (não toca de novo para quem chegar depois)
+    try {
+      this._dur = this._dur || new Map();
+      let d = this._dur.get(inst.hash);
+      if (d == null) {
+        const ctx = await App.audio.ensureCtx();
+        const rec = await App.storage.getAsset(inst.hash); if (!rec) return;
+        const buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer());
+        d = buf.duration; this._dur.set(inst.hash, d);
+      }
+      if (this.active.has(inst.id)) { clearTimeout(inst._timeout); inst._timeout = setTimeout(() => this.stop(inst.id), d * 1000 + 400); }
     } catch (e) {}
   }
   stop(instId) {
@@ -88,6 +116,7 @@ export class Spatial {
     this.active.delete(instId);
     clearTimeout(inst._timeout);
     this.gmLocalStop(instId);
+    this._stopGmListen(instId);
     for (const [connId, part] of App.state.participants) {
       if (part.role === 'gm') continue;
       App.net.send(connId, { k: 'sound.stop', id: instId });
@@ -99,7 +128,7 @@ export class Spatial {
   stopAll() { for (const id of [...this.active.keys()]) this.stop(id); }
   onSceneChange() { // para tudo ao trocar a cena (inclusive o áudio local do mestre)
     for (const [connId, part] of App.state.participants) if (part.role !== 'gm') App.net.send(connId, { k: 'sound.stop', id: '*' });
-    for (const [id, inst] of this.active) { clearTimeout(inst._timeout); this.gmLocalStop(id); }
+    for (const [id, inst] of this.active) { clearTimeout(inst._timeout); this.gmLocalStop(id); this._stopGmListen(id); }
     this.active.clear();
     this.lastAudit.clear();
     App.ui?.refreshAudibility();
@@ -109,6 +138,10 @@ export class Spatial {
     const sc = this.scene(); if (!sc) return null;
     if (part.listenerToken) {
       const t = sc.tokens.find(x => x.id === part.listenerToken);
+      if (t && App.state.ownsToken(part, t)) return t;
+    }
+    if (part.lastMoved) { // sem seleção: o último token que o jogador moveu
+      const t = sc.tokens.find(x => x.id === part.lastMoved);
       if (t && App.state.ownsToken(part, t)) return t;
     }
     const own = sc.tokens.filter(t => App.state.ownsToken(part, t));
@@ -152,6 +185,8 @@ export class Spatial {
     const sc = this.scene(); if (!sc) return null;
     const listener = this.listenerOf(part);
     if (!listener) return null;
+    const tk = sc.tokens.find(x => x.id === inst.tokenId); // o som segue o token
+    if (tk) inst.pos = { x: tk.x, y: tk.y };
     const em = inst.pos;
     const range = inst.range;
     // 1) linha reta
@@ -198,7 +233,7 @@ export class Spatial {
     for (const [connId, part] of App.state.participants) {
       if (part.role === 'gm') continue;
       for (const [instId, inst] of this.active) {
-        const r = this.computeFor(part, inst);
+        const r = this._paused ? null : this.computeFor(part, inst); // intervalo: sons silenciados
         if (!this.lastAudit.has(instId)) this.lastAudit.set(instId, new Map());
         this.lastAudit.get(instId).set(connId, r || { audible: false });
         if (!r || !r.audible) {
@@ -228,6 +263,11 @@ export class Spatial {
     App.render?.dirty();
   }
   touch() { this._dirty = true; } // algo mudou (token/porta/parede)
+  setPaused(p) { // intervalo com "pausar música" ligado: silencia os sons de token
+    this._paused = !!p;
+    for (const [, c] of this._gmLocal || []) { try { c.gain.gain.value = p ? 0 : c.base; } catch (e) {} }
+    this._dirty = true; this.recalcAll(true);
+  }
 
   // ================= CLIENTE =================
   clientPlay(msg) {
@@ -246,32 +286,44 @@ export class Spatial {
     else this._build(msg, false);
   }
   async _build(msg, isNew) {
-    const ctx = this.spatialCtx();
-    const rec = await App.storage.getAsset(msg.hash);
-    if (!rec) { App.net.send({ k: 'asset.need', hashes: [msg.hash] }); return; }
-    if (this.client.has(msg.id) && !isNew) return; // outra chamada concorrente já construiu — evita som duplicado
-    let buf;
-    try { buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer()); } catch (e) { return; }
-    const src = ctx.createBufferSource();
-    src.buffer = buf; src.loop = !!msg.loop;
-    const filter = ctx.createBiquadFilter(); filter.type = 'lowpass';
-    const gain = ctx.createGain(); gain.gain.value = 0;
-    let tail;
-    if (this.settings.mode === 'mono') { tail = gain; }
-    else if (this.settings.mode === 'stereo') {
-      const pan = ctx.createStereoPanner(); gain.connect(pan); tail = pan;
-    } else {
-      const panner = ctx.createPanner();
-      panner.panningModel = 'HRTF'; panner.distanceModel = 'linear'; panner.refDistance = 1; panner.maxDistance = 1e6;
-      gain.connect(panner); tail = panner;
-    }
-    src.connect(filter); filter.connect(gain); tail.connect(ctx.destination);
-    const c = { id: msg.id, src, filter, gain, panner: tail, vol: msg.vol, ctx };
-    this.client.set(msg.id, c);
-    this._applyParams(c, msg, true);
-    src.start();
-    src.onended = () => { if (!msg.loop) this.clientStop({ id: msg.id }); };
-    this._refreshIndicator();
+    const pd = this._pend.get(msg.id);
+    if (pd) { pd.last = msg; if (isNew) pd.cancel = false; return; } // já construindo: guarda só os parâmetros mais novos
+    if (this.client.has(msg.id)) { if (!isNew) return; this.clientStop({ id: msg.id }); }
+    const mine = { cancel: false, last: msg };
+    this._pend.set(msg.id, mine);
+    try {
+      const ctx = this.spatialCtx();
+      const rec = await App.storage.getAsset(msg.hash);
+      if (!rec) {
+        const R = App.assets?._requested; // pede o arquivo uma vez só (evita enxurrada a cada atualização)
+        if (!R || !R.has(msg.hash)) { R?.add(msg.hash); App.net.send({ k: 'asset.need', hashes: [msg.hash] }); }
+        return;
+      }
+      let buf;
+      try { buf = await ctx.decodeAudioData(await rec.blob.arrayBuffer()); } catch (e) { return; }
+      if (mine.cancel) return; // parou (ou mudou o modo) enquanto decodificava
+      const last = mine.last;
+      const src = ctx.createBufferSource();
+      src.buffer = buf; src.loop = !!last.loop;
+      const filter = ctx.createBiquadFilter(); filter.type = 'lowpass';
+      const gain = ctx.createGain(); gain.gain.value = 0;
+      let tail;
+      if (this.settings.mode === 'mono') { tail = gain; }
+      else if (this.settings.mode === 'stereo') {
+        const pan = ctx.createStereoPanner(); gain.connect(pan); tail = pan;
+      } else {
+        const panner = ctx.createPanner();
+        panner.panningModel = 'HRTF'; panner.distanceModel = 'linear'; panner.refDistance = 1; panner.maxDistance = 1e6;
+        gain.connect(panner); tail = panner;
+      }
+      src.connect(filter); filter.connect(gain); tail.connect(ctx.destination);
+      const c = { id: msg.id, src, filter, gain, panner: tail, vol: last.vol, ctx };
+      this.client.set(msg.id, c);
+      this._applyParams(c, last, true);
+      src.start();
+      src.onended = () => { if (!last.loop && this.client.get(msg.id) === c) this.clientStop({ id: msg.id }); };
+      this._refreshIndicator();
+    } finally { this._pend.delete(msg.id); }
   }
   _applyParams(c, msg, ramp) {
     c.vol = msg.vol;
@@ -288,6 +340,8 @@ export class Spatial {
     this._refreshIndicator();
   }
   clientStop(msg) {
+    if (msg.id === '*') for (const pd of this._pend.values()) pd.cancel = true;
+    else if (this._pend.has(msg.id)) this._pend.get(msg.id).cancel = true;
     const ids = msg.id === '*' ? [...this.client.keys()] : [msg.id];
     for (const id of ids) {
       const c = this.client.get(id); if (!c) continue;

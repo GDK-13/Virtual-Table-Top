@@ -128,6 +128,7 @@ export class HostNet {
   _drop(connId) {
     if (!this.conns.has(connId)) return;
     this.conns.delete(connId);
+    this._radioStreams.delete(connId);
     this.onClose && this.onClose(connId);
   }
 
@@ -230,6 +231,8 @@ export class ClientNet {
 
   _connect() {
     this.onStatus && this.onStatus('connecting');
+    clearTimeout(this._slowTimer);
+    this._slowTimer = setTimeout(() => { if (!this.conn) this.onStatus && this.onStatus('error', 'Não conectou em 20 s: a rede pode bloquear conexões diretas (CGNAT ou firewall). Tente outra rede (ex.: dados móveis), o Radmin VPN ou peça ao mestre a sala sem broker.'); }, 20000);
     const peer = new Peer({ debug: 0, config: { iceServers: [STUN] } });
     this.peer = peer;
     let opened = false;
@@ -256,6 +259,7 @@ export class ClientNet {
     this.conn = conn;
     dc.on('data', (d) => this.onMessage && this.onMessage(d));
     dc.on('open', async () => {
+      clearTimeout(this._slowTimer);
       this.onOpen && this.onOpen();
       this.onStatus && this.onStatus('open');
       this._detectPath(dc);
@@ -282,7 +286,7 @@ export class ClientNet {
   _closed() {
     if (this.conn) { this.conn = null; this.onClose && this.onClose(); }
     this.onStatus && this.onStatus('closed');
-    if (this._wantConnected) {
+    if (this._wantConnected && !this._manual) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = setTimeout(() => {
         if (!this._wantConnected) return;
@@ -307,6 +311,7 @@ export class ClientNet {
       try {
         const data = JSON.parse(atob(offerCode.trim()));
         if (data.t !== 'o') return reject(new Error('Código inválido'));
+        this._manual = true; // reconexão é manual: não tenta o broker
         const pc = new RTCPeerConnection({ iceServers: [STUN] });
         pc.ondatachannel = (e) => {
           const dc = e.channel;

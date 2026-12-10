@@ -71,9 +71,11 @@ export class State {
     }
     // remove entrada antiga do mesmo jogador (reconexão com novo connId)
     if (rec) for (const [cid, p] of this.participants) if (p.playerId === rec.id && cid !== connId) this.participants.delete(cid);
+    if (!rec && reconnectId) for (const [cid, p] of this.participants) if (p.role === role && p.reconnectId === reconnectId && cid !== connId) this.participants.delete(cid); // espectador que reconecta não conta duas vezes
     const part = { connId, name, role, playerId: rec?.id || null, reconnectId, connected: true, rtt: null, path: null, audioReady: false, isMobile: !!isMobile, joinedAt: now(), lastPong: now(), hasMap: false, hasSounds: new Set(), listenerToken: null, assets: new Set(), rejoined };
     this.participants.set(connId, part);
     this.markDirty();
+    App.spatial?.touch?.(); // sons ativos chegam a quem entrou
     return part;
   }
   linkDevice(connId, playerId) {
@@ -183,7 +185,7 @@ export class State {
       own: { playerId: part.playerId },
       clock: App.clock ? App.clock.stateMsg() : null,
       // mesma filtragem do initiative.update: jogador não vê valores/nomes de tokens ocultos
-      initiative: safeInitiative(sc.initiative),
+      initiative: safeInitiative(sc.initiative, sc),
       audio: App.audio ? App.audio.stateMsg() : null,
       recent: this.rolls.filter(r => this.rollVisibleTo(r, part)).slice(-25),
       breakState: App.clock?.breakActive || false,
@@ -194,6 +196,7 @@ export class State {
 
 
   broadcastWalls() {
+    App.spatial?.touch?.(); // porta/parede mudou: recalcula os sons
     for (const [connId, part] of this.participants) {
       if (part.role === 'gm') continue;
       App.net.send(connId, { k: 'walls.update', walls: this.wallsFor(part), seq: this.nextSeq() });
@@ -236,15 +239,28 @@ export class State {
   }
 
   // ---------- recepção (mestre) ----------
+  broadcastGrid() { // grade mudou: reenvia o estado aos jogadores (com atraso, para não repetir a cada tecla)
+    clearTimeout(this._gridT);
+    this._gridT = setTimeout(() => { for (const [connId] of this.participants) this.sendSnapshot(connId); }, 400);
+  }
+  _rateOk(part) { // no máximo 150 mensagens por segundo por participante (arrastar token fica bem abaixo disso)
+    const t = now();
+    if (!part._rl || t - part._rl.t0 >= 1000) part._rl = { t0: t, n: 0 };
+    return ++part._rl.n <= 150;
+  }
   handleFromClient(connId, msg) {
     if (!msg || typeof msg.k !== 'string') return;
     // 'join' cria o participante; as demais mensagens exigem participante conhecido
     const part = msg.k === 'join' ? null : this.part(connId);
     if (msg.k !== 'join' && !part) return;
+    if (part && !this._rateOk(part)) return; // inundação: descarta o excesso
+    if (part && part.role === 'spectator' && !['join', 'hb', 'asset.have', 'asset.need', 'resync'].includes(msg.k)) return this.reject(connId, 'espectador só observa');
     if (part) part.lastPong = now();
     const sc = this.scene();
     switch (msg.k) {
       case 'join': {
+        // o cliente nunca escolhe papel de mestre; nome e id de reconexão têm tamanho limitado
+        msg = { ...msg, role: msg.role === 'spectator' ? 'spectator' : 'player', name: String(msg.name || '').trim().slice(0, 40) || 'Jogador', reconnectId: msg.reconnectId ? String(msg.reconnectId).slice(0, 64) : msg.reconnectId };
         const p = this.joinParticipant(connId, msg);
         p.audioReady = !!msg.audioReady;
         const c = App.net.conns.get(connId);
@@ -269,12 +285,14 @@ export class State {
       case 'token.move': {
         const t = sc?.tokens.find(x => x.id === msg.id);
         if (!t) return;
+        if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return this.reject(connId, 'posição inválida');
+        { const g = sc.grid?.size || 100; if (sc.mapW && sc.mapH && (msg.x < -g || msg.y < -g || msg.x > sc.mapW + g || msg.y > sc.mapH + g)) return this.reject(connId, 'fora do mapa'); }
         // o trajeto validado parte da última posição ACEITA pelo mestre (nunca do "from" do cliente)
         const err = this.validateMove(part, t, { x: t.x, y: t.y }, { x: msg.x, y: msg.y });
-        if (err) { this.reject(connId, err); App.net.send(connId, { k: 'token.update', tokens: [deepClone(t)] }); return; }
-        t.x = msg.x; t.y = msg.y;
+        if (err) { this.reject(connId, err); const vis = this.tokensFor(part).find(x => x.id === t.id); if (vis) App.net.send(connId, { k: 'token.update', tokens: [vis], full: true }); return; } // só a versão que o jogador pode ver (sem sons, barras nem trava)
+        t.x = msg.x; t.y = msg.y; part.lastMoved = t.id;
         App.render?.dirty();
-        this.broadcast({ k: 'token.update', tokens: [this.tokensFor(part).find(x => x.id === t.id) || deepClone(t)] });
+        this.broadcastToken(t); // por participante: cada um só recebe o token se puder vê-lo
         App.fog?.onTokenMoved(t);
         this.markDirty();
         break;
@@ -303,14 +321,16 @@ export class State {
         if (App.clock?.breakActive) return this.reject(connId, 'mesa em pausa');
         if (part.role === 'spectator') return this.reject(connId, 'espectadores não rolam dados');
         const vis = ['public', 'gm', 'self'].includes(msg.vis) ? msg.vis : 'public';
-        const r = App.dice.rollFor(msg.expr, part.name, connId, vis);
+        let r;
+        try { r = App.dice.rollFor(String(msg.expr || '').slice(0, 200), part.name, connId, vis); }
+        catch (e) { return this.reject(connId, e.message || 'expressão inválida'); }
         this.deliverRoll(r);
         break;
       }
       case 'resource.update': { this.applyResourceUpdate(connId, part, msg); break; }
       case 'listener.set': {
         const t = sc?.tokens.find(x => x.id === msg.tokenId);
-        if (t && this.ownsToken(part, t)) part.listenerToken = t.id;
+        if (t && this.ownsToken(part, t)) { part.listenerToken = t.id; App.spatial?.touch?.(); }
         break;
       }
       case 'reaction': {
@@ -323,15 +343,18 @@ export class State {
         break;
       }
       case 'ping': case 'ruler': case 'template.show': case 'camera.pull': {
+        if (msg.k === 'camera.pull' && part.role !== 'gm') return this.reject(connId, 'só o mestre puxa a câmera');
+        if (part.role === 'spectator') return; // espectador só observa
         if (App.clock?.breakActive && msg.k !== 'camera.pull') return this.reject(connId, 'mesa em pausa');
         const fwd = { ...msg, from: part.name };
+        if (msg.k === 'template.show') { fwd.gm = false; fwd.pinned = false; fwd.by = part.name; } // jogador não faz gabarito de mestre nem fixo
         this.broadcast(fwd, (id) => id !== connId);
         App.ui?.handleRemoteOverlay(fwd);
         break;
       }
       case 'macro.save': {
         const rec = this.regByPart(part);
-        if (rec) { rec.macros = (msg.macros || []).slice(0, 20); this.markDirty(); }
+        if (rec && Array.isArray(msg.macros) && JSON.stringify(msg.macros).length < 8000) { rec.macros = msg.macros.filter(m => m && typeof m === 'object').slice(0, 20); this.markDirty(); }
         break;
       }
       case 'join.icon': {
@@ -372,12 +395,12 @@ export class State {
     const { action, bar } = msg;
     if (action === 'create') {
       if ((target.bars || []).length >= 4) return this.reject(connId, 'limite de 4 barras');
-      const nb = { id: uid('bar'), title: (bar?.title || '').slice(0, 16) || 'Barra', color: bar?.color || '#e74c3c', current: +bar?.current || 0, max: +bar?.max || 10, allowOver: !!bar?.allowOver, show: !!bar?.show };
+      const nb = { id: uid('bar'), title: (bar?.title || '').slice(0, 16) || 'Barra', color: /^#[0-9a-f]{3,8}$/i.test(String(bar?.color || '')) ? bar.color : '#e74c3c', current: +bar?.current || 0, max: +bar?.max || 10, allowOver: !!bar?.allowOver, show: !!bar?.show };
       target.bars.push(nb);
     } else if (action === 'update') {
       const b = target.bars.find(x => x.id === bar.id); if (!b) return;
       if (bar.title != null) b.title = String(bar.title).slice(0, 16);
-      if (bar.color != null) b.color = bar.color;
+      if (bar.color != null && /^#[0-9a-f]{3,8}$/i.test(String(bar.color))) b.color = bar.color;
       if (bar.max != null) b.max = Math.round(+bar.max) || 1;
       if (bar.allowOver != null) b.allowOver = !!bar.allowOver;
       if (bar.show != null) b.show = !!bar.show;
@@ -422,9 +445,10 @@ export class State {
     for (const [, part] of this.participants) {
       if (part.role === 'gm') continue;
       const vis = this.tokensFor(part).find(x => x.id === t.id);
-      if (vis) App.net.send(part.connId, { k: 'token.update', tokens: [vis] });
+      if (vis) App.net.send(part.connId, { k: 'token.update', tokens: [vis], full: true }); // full: também cria o token que acabou de ficar visível
       else App.net.send(part.connId, { k: 'token.delete', ids: [t.id] });
     }
+    App.spatial?.touch?.(); // token mudou/andou: recalcula os sons
   }
   // reenvia a lista completa de tokens visíveis a cada participante (ex.: após restaurar a névoa)
   refreshTokensToAll() {
@@ -437,6 +461,8 @@ export class State {
   hostDeleteTokens(ids) {
     const sc = this.scene();
     sc.tokens = sc.tokens.filter(t => !ids.includes(t.id));
+    if (sc.initiative?.list?.some(e => ids.includes(e.tokenId))) App.initiative?.gmRemove?.(ids); // sai da iniciativa junto
+    for (const id of ids) App.spatial?.stopToken?.(id); // token excluído para de emitir som
     this.markDirty();
     this.broadcast({ k: 'token.delete', ids });
     App.fog?.invalidate();
@@ -565,10 +591,17 @@ export class State {
 const lerpPt = (a, b, t) => a + (b - a) * t;
 
 // visão de iniciativa segura para jogadores (espelha o filtro de Initiative.push)
-function safeInitiative(ini) {
+// o jogador vê a ordem, mas não nome, valor nem id de token que não seja plenamente visível (calculado na hora, não na inclusão)
+export function safeInitiative(ini, sc) {
   if (!ini) return null;
+  const toks = new Map((sc?.tokens || []).map(t => [t.id, t]));
   return {
-    list: (ini.list || []).map(e => ({ ...e, value: e.hidden ? null : e.value, name: e.hidden ? '?' : e.name })),
+    list: (ini.list || []).map(e => {
+      const t = toks.get(e.tokenId);
+      const hidden = t ? (t.visibility !== 'visible' || t.type === 'source') : !!e.hidden;
+      const name = t ? (t.nameVisible === false ? '?' : t.name) : e.name;
+      return { tokenId: hidden ? null : e.tokenId, name: hidden ? '?' : name, value: hidden ? null : e.value, hidden };
+    }),
     current: ini.current, round: ini.round,
   };
 }

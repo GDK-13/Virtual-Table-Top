@@ -1,5 +1,6 @@
 // initiative.js — lista de iniciativa com ordem, turno e rodada
 import { App } from './util.js';
+import { safeInitiative } from './state.js';
 
 export class Initiative {
   data() { return App.state.isHost ? App.state.scene().initiative : App.state.view.initiative; }
@@ -17,8 +18,13 @@ export class Initiative {
   }
   gmRemove(tokenIds) {
     const ini = this.data();
+    const curId = ini.list[ini.current]?.tokenId;
+    const before = ini.list.length;
     ini.list = ini.list.filter(e => !tokenIds.includes(e.tokenId));
-    if (ini.current >= ini.list.length) ini.current = ini.list.length - 1;
+    if (before === ini.list.length) return;
+    // o turno continua com a mesma criatura; se ela saiu, vai para quem ocupou a posição
+    const idx = ini.list.findIndex(e => e.tokenId === curId);
+    if (idx >= 0) ini.current = idx; else if (ini.current >= ini.list.length) ini.current = ini.list.length - 1;
     this.push();
   }
   gmSetValue(tokenId, value) {
@@ -50,13 +56,16 @@ export class Initiative {
   }
   sort() {
     const d = this.data();
+    const curId = d.list[d.current]?.tokenId;
     d.list.sort((a, b) => (b.value || 0) - (a.value || 0));
+    const idx = d.list.findIndex(e => e.tokenId === curId); // reordenar no meio do combate não pula o turno
+    if (curId != null && idx >= 0) d.current = idx;
   }
   push() {
     App.state.markDirty();
     const d = this.data();
-    // jogadores veem a ordem, mas não os valores dos tokens ocultos
-    const safe = { list: d.list.map(e => ({ ...e, value: e.hidden ? null : e.value, name: e.hidden ? '?' : e.name })), current: d.current, round: d.round };
+    // jogadores veem a ordem, mas não os dados de tokens ocultos
+    const safe = safeInitiative(d, App.state.scene());
     App.state.broadcast({ k: 'initiative.update', initiative: safe });
     App.ui?.refreshInitiative();
     App.render?.dirty();

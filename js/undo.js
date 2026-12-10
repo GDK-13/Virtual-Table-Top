@@ -24,28 +24,20 @@ export class Undo {
   pushTokens(label, before, after) {
     this.push({
       label,
-      undo: () => { App.state.hostUpdateTokens(before, { silent: false }); },
-      redo: () => { App.state.hostUpdateTokens(after, { silent: false }); },
+      undo: () => { App.state.hostUpdateTokens(deepClone(before), { silent: false }); }, // cópia: o token vivo não altera o instantâneo
+      redo: () => { App.state.hostUpdateTokens(deepClone(after), { silent: false }); },
     });
   }
   pushWalls(label, before, after) {
-    const apply = (walls) => {
+    // instantâneos profundos tirados AGORA: antes, desfazer reaproveitava os objetos vivos e não revertia edições (ex.: mover ponta)
+    const b = deepClone(before), a = deepClone(after);
+    const apply = (snap) => {
       const sc = App.state.scene();
-      sc.walls = walls.map(w => sc.walls.find(x => x.id === w.id) || w);
-      // remoções precisam ser tratadas: before contém tokens que podem ter sido excluídos
-      const ids = new Set(walls.map(w => w.id));
-      sc.walls = sc.walls.filter(w => ids.has(w.id) ? true : !walls.some(x => x.id === w.id));
-      // reordenar conforme snapshot
-      const final = [];
-      for (const w of walls) { const cur = sc.walls.find(x => x.id === w.id); if (cur) final.push(cur); }
-      sc.walls = final;
-      App.state.markDirty(); App.state.broadcastWalls(); App.fog.invalidate(true);
+      sc.walls = deepClone(snap); // clone do clone: a pilha continua intacta para refazer/desfazer de novo
+      for (const w of sc.walls) if (w.arc) App.walls.refreshArc(w);
+      App.state.markDirty(); App.state.broadcastWalls(); App.fog.invalidate(true); App.spatial?.touch?.();
     };
-    this.push({
-      label,
-      undo: () => apply(deepClone(before)),
-      redo: () => apply(deepClone(after)),
-    });
+    this.push({ label, undo: () => apply(b), redo: () => apply(a) });
   }
   pushFog(op) {
     // desfazer da névoa = remover a pincelada (ops são cumulativas)

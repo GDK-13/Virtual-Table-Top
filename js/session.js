@@ -120,9 +120,18 @@ class Assets {
     const raw = f.chunks.join('');
     const rec = await App.storage.getAsset(msg.hash);
     if (!rec) {
-      const blob = b64ToBlob('data:application/octet-stream;base64,' + raw);
-      // tipo: guarda como está; imagens/áudios são detectados pelo uso
-      const kind = /\.(mp3|ogg|wav)$/i.test(msg.hash) ? 'audio' : 'image';
+      const bin = b64ToBlob('data:application/octet-stream;base64,' + raw);
+      // tipo pela assinatura (primeiros bytes), não pelo hash
+      const h = new Uint8Array(await bin.slice(0, 12).arrayBuffer());
+      const str = (a, b) => String.fromCharCode(...h.slice(a, b));
+      let type = 'application/octet-stream', kind = 'image';
+      if (str(0, 3) === 'ID3' || (h[0] === 0xFF && (h[1] & 0xE0) === 0xE0)) { type = 'audio/mpeg'; kind = 'audio'; }
+      else if (str(0, 4) === 'OggS') { type = 'audio/ogg'; kind = 'audio'; }
+      else if (str(0, 4) === 'RIFF' && str(8, 12) === 'WAVE') { type = 'audio/wav'; kind = 'audio'; }
+      else if (str(1, 4) === 'PNG') type = 'image/png';
+      else if (h[0] === 0xFF && h[1] === 0xD8) type = 'image/jpeg';
+      else if (str(0, 4) === 'RIFF' && str(8, 12) === 'WEBP') type = 'image/webp';
+      const blob = new Blob([bin], { type });
       await App.storage.putAssetRaw(msg.hash, blob, kind);
     }
     this._have([msg.hash]);

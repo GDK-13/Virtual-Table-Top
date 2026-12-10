@@ -39,18 +39,20 @@ export class Clock {
   elapsed() { return this.elapsedMs + (this.running ? now() - this._startAt : 0); }
 
   startBreak(minutes) {
+    if (!this.breakActive) this._runBeforeBreak = this.running; // lembra se o relógio estava rodando
     this.stop();
     this.breakActive = true;
     this.breakCountdown = minutes > 0;
     this.breakEndAt = minutes > 0 ? now() + minutes * 60000 : 0;
     this._zeroWarned = false;
-    if (App.state.campaign.settings.pauseMusicOnBreak) App.audio?.pauseMusic?.();
+    if (App.state.campaign.settings.pauseMusicOnBreak) { App.audio?.pauseMusic?.(); App.spatial?.setPaused?.(true); }
     this.push();
     App.ui?.toast(`Mesa em pausa${minutes > 0 ? ` (${minutes} min)` : ''}`, 'info');
   }
   endBreak() {
     this.breakActive = false; this.breakCountdown = false;
-    if (App.state.campaign.settings.pauseMusicOnBreak) App.audio?.resumeMusic?.();
+    if (this._runBeforeBreak) { this._runBeforeBreak = false; this.start(); } // o relógio volta sozinho se estava rodando
+    if (App.state.campaign.settings.pauseMusicOnBreak) { App.audio?.resumeMusic?.(); App.spatial?.setPaused?.(false); }
     this.push();
   }
   breakRemaining() {
