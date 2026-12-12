@@ -1,6 +1,7 @@
 // render.js — canvas 2D em camadas: mapa, grade, auras, tokens, paredes, névoa,
 // gabaritos, anotações do mestre e sobreposições (régua, ping, seleção)
 import { App, clamp, dist } from './util.js';
+import { gridLines } from './grid.js';
 
 export class Render {
   constructor() {
@@ -192,15 +193,19 @@ export class Render {
   _drawGrid(ctx, grid, mapW, mapH) {
     const g = grid.size;
     if (g < 4) return;
-    const view = this._view();
+    const view = this._view(), align = !!App.input?.gridAlign;
+    const { xs, ys } = gridLines(grid, view.x0, view.y0, view.x1, view.y1, mapW, mapH); // as mesmas linhas do encaixe
     ctx.save();
-    ctx.strokeStyle = 'rgba(160,170,210,0.18)';
-    ctx.lineWidth = 1 / this.cam.zoom;
+    ctx.strokeStyle = align ? 'rgba(255,214,90,0.9)' : 'rgba(160,170,210,0.18)';
+    ctx.lineWidth = (align ? 1.6 : 1) / this.cam.zoom;
     ctx.beginPath();
-    const ox = (grid.offX || 0) % g, oy = (grid.offY || 0) % g; // mesmo deslocamento do encaixe dos tokens
-    for (let x = Math.floor((view.x0 - ox) / g) * g + ox; x <= view.x1; x += g) { if (x < 0 || x > mapW) continue; ctx.moveTo(x, Math.max(0, view.y0)); ctx.lineTo(x, Math.min(mapH, view.y1)); }
-    for (let y = Math.floor((view.y0 - oy) / g) * g + oy; y <= view.y1; y += g) { if (y < 0 || y > mapH) continue; ctx.moveTo(Math.max(0, view.x0), y); ctx.lineTo(Math.min(mapW, view.x1), y); }
+    for (const x of xs) { ctx.moveTo(x, Math.max(0, view.y0)); ctx.lineTo(x, Math.min(mapH, view.y1)); }
+    for (const y of ys) { ctx.moveTo(Math.max(0, view.x0), y); ctx.lineTo(Math.min(mapW, view.x1), y); }
     ctx.stroke();
+    if (align && g * this.cam.zoom > 18) { // centros das células: ajudam a conferir o alinhamento
+      ctx.fillStyle = 'rgba(255,214,90,0.8)';
+      for (const x of xs) for (const y of ys) { ctx.beginPath(); ctx.arc(x + g / 2, y + g / 2, 2.2 / this.cam.zoom, 0, Math.PI * 2); ctx.fill(); }
+    }
     ctx.restore();
   }
   _view() {

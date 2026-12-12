@@ -1,5 +1,6 @@
 // walls.js — paredes, portas, janelas, invisíveis e arcos; encaixe; isolamento sonoro
 import { App, uid, dist, segSegIntersect, clamp } from './util.js';
+import { snapPoint as gridSnap } from './grid.js';
 
 export const WALL_KINDS = {
   wall: { label: 'Parede', blocksVision: true, blocksMove: true, iso: 'thick' },
@@ -194,17 +195,11 @@ export class Walls {
   }
 }
 
-function snapToGrid(p, grid, diag) {
-  const g = grid.size;
-  const ox = grid.offX % g, oy = grid.offY % g;
-  let x = p.x - ox, y = p.y - oy;
-  const gx = Math.round(x / g) * g + ox, gy = Math.round(y / g) * g + oy;
-  if (!diag) return { x: gx, y: gy };
-  // grade + diagonais: ponto da grade mais próximo incluindo centros de célula
-  const cx = Math.round((x - g / 2) / g) * g + g / 2 + ox, cy = Math.round((y - g / 2) / g) * g + g / 2 + oy;
-  const dgx = Math.abs(p.x - gx) + Math.abs(p.y - gy);
-  const dcx = Math.abs(p.x - cx) + Math.abs(p.y - cy);
-  return dcx < dgx ? { x: cx, y: cy } : { x: gx, y: gy };
+function snapToGrid(p, grid, diag) { // vértice da grade; com diagonais, também o centro das células
+  const v = gridSnap(grid, p.x, p.y, 'vertex');
+  if (!diag) return v;
+  const c = gridSnap(grid, p.x, p.y, 'center');
+  return Math.abs(p.x - c.x) + Math.abs(p.y - c.y) < Math.abs(p.x - v.x) + Math.abs(p.y - v.y) ? c : v;
 }
 export function wallPoints(w) { return w.arc ? [w.arc.a, w.arc.m, w.arc.b] : w.pts; }
 export function segToPointDist(p, s) {

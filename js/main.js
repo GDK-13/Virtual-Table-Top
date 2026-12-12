@@ -248,8 +248,8 @@ class Main {
   buildPlayerTable() {
     App.ui.buildTable();
     // barra de ferramentas mínima do jogador
-    const bar = util.el('div', { class: 'toolbar player-tools' });
-    const mk = (tool, label, title) => util.el('button', { class: `tbtn ${App.input.tool === tool ? 'active' : ''}`, 'data-t': tool, title, onclick: () => { App.input.tool = tool; bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active')); bar.querySelector(`[data-t="${tool}"]`)?.classList.add('active'); if (tool.startsWith('tpl')) App.ui._onTab('tpl'); } }, label);
+    const bar = util.el('div', { class: 'toolbar player-tools dock' });
+    const mk = (tool, label, title) => util.el('button', { class: `tbtn ${App.input.tool === tool ? 'active' : ''}`, 'data-t': tool, title, 'data-tip': title.replace(/\s*\(.*$/, ''), onclick: () => { App.input.tool = tool; bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active')); bar.querySelector(`[data-t="${tool}"]`)?.classList.add('active'); if (tool.startsWith('tpl')) App.ui._onTab('tpl'); } }, label);
     bar.append(
       mk('select', '⬚', 'Selecionar / mover'),
       mk('pan', '✥', 'Mover mapa'),

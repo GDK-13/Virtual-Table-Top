@@ -1,5 +1,6 @@
 // tokens.js — tokens: criação, biblioteca com pastas e busca, seleção
 import { App, uid, deepClone } from './util.js';
+import { snapToken } from './grid.js';
 
 export const CONDITIONS = [
   { icon: '💀', label: 'Morto' }, { icon: '☠️', label: 'Veneno' }, { icon: '💤', label: 'Sono' },
@@ -14,7 +15,7 @@ export function newToken(x, y, proto = {}) {
     id: uid('tok'), name: proto.name || 'Token', nameVisible: proto.nameVisible !== false,
     img: proto.img || null, size: proto.size || 1, x, y,
     owners: proto.owners ? [...proto.owners] : [],
-    visibility: proto.visibility || 'visible', vision: proto.vision ?? 0,
+    visibility: proto.visibility || 'visible', vision: proto.vision ?? 0, visionDim: proto.visionDim ?? 0,
     conditions: proto.conditions ? deepClone(proto.conditions) : [],
     rotation: proto.rotation || 0, arrow: !!proto.arrow,
     auras: proto.auras ? deepClone(proto.auras) : [],
@@ -46,7 +47,7 @@ export class Tokens {
   }
   libAddItem(item) {
     const lib = App.state.campaign.tokenLib;
-    const it = { id: uid('lib'), name: item.name || 'Token', folderId: item.folderId || null, img: item.img || null, size: item.size || 1, vision: item.vision || 0,
+    const it = { id: uid('lib'), name: item.name || 'Token', folderId: item.folderId || null, img: item.img || null, size: item.size || 1, vision: item.vision || 0, visionDim: item.visionDim || 0,
       // o token da biblioteca leva o resto do modelo (sons, auras, barras…); donos nunca
       nameVisible: item.nameVisible !== false, visibility: item.visibility || 'visible', arrow: !!item.arrow, rotation: item.rotation || 0, type: item.type || 'normal',
       conditions: deepClone(item.conditions || []), auras: deepClone(item.auras || []), sounds: deepClone(item.sounds || []), bars: deepClone(item.bars || []) };
@@ -67,7 +68,8 @@ export class Tokens {
     return sc.tokens.some(t => t.name === base) ? `${base} 2` : `${base} 1`; // já existe um "Goblin" sem número: o novo é o 2
   }
   placeFromLib(item, x, y) {
-    const t = newToken(x, y, item);
+    const sn = snapToken(this.scene().grid, x, y, item.size); // o token nasce alinhado à grade (centro ou vértice, conforme o tamanho)
+    const t = newToken(sn.x, sn.y, item);
     if (libHasDuplicateName(item.name)) t.name = this.autoName(item.name);
     App.undo?.push({ label: 'criar token', undo: () => App.state.hostDeleteTokens([t.id]), redo: () => { App.state.scene().tokens.push(t); App.state.hostUpdateTokens([t]); } });
     // hostAddToken: push + autosave + broadcast + invalida a névoa

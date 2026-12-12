@@ -32,11 +32,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .ibtn { background: none; border: none; cursor: pointer; font-size: 1rem; padding: 6px; min-width: 34px; min-height: 34px; border-radius: 6px; }
 .ibtn:hover { background: var(--panel2); }
 .ibtn.warn:hover { color: var(--err); }
-.tbtn { background: var(--panel); border: 1px solid var(--line); color: var(--txt); border-radius: 8px; min-width: 44px; min-height: 44px; font-size: 1.1rem; cursor: pointer; }
-.tbtn:hover { border-color: var(--accent); }
-.tbtn.active { background: #2b4a75; border-color: var(--accent); }
-.tbtn:disabled { opacity: .35; }
-.tsep { width: 1px; height: 28px; background: var(--line); margin: 0 2px; }
+
 
 .inp { background: #0e1120; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 40px; color: var(--txt); width: 100%; }
 .inp:focus { outline: none; border-color: var(--accent); }
@@ -67,24 +63,12 @@ h1 { margin: 0 0 8px; }
 .lobby.small { width: min(400px, 94vw); }
 
 /* ---------- toolbar ---------- */
-.toolbar { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; padding: 8px; background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); border-radius: 12px; backdrop-filter: blur(6px); max-width: calc(100vw - 20px); overflow-x: auto; }
-.toolbar.player-tools { left: 50%; transform: translateX(-50%); }
-.subtools { position: absolute; top: 74px; left: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; max-width: min(560px, 94vw); z-index: 30; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
 .chiprow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
 .chiplabel { color: var(--muted); font-size: 0.82rem; min-width: 64px; }
 .chip { background: var(--panel2); border: 1px solid var(--line); color: var(--txt); border-radius: 999px; padding: 5px 12px; min-height: 32px; cursor: pointer; font-size: 0.85rem; }
 .chip.on { background: #2b4a75; border-color: var(--accent); }
 
 /* ---------- painel lateral ---------- */
-#sidepanel { position: absolute; top: 74px; right: 10px; bottom: 84px; width: 340px; max-width: 94vw; background: color-mix(in srgb, var(--panel) 94%, transparent); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; backdrop-filter: blur(6px); overflow: hidden; }
-#sidepanel.collapsed { width: 46px; }
-#sidepanel.collapsed .sp-head, #sidepanel.collapsed .sp-body { display: none; }
-#sidepanel.player { top: 74px; width: 320px; }
-.sp-toggle { position: absolute; top: 4px; right: 4px; z-index: 2; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; color: var(--txt); width: 36px; height: 36px; cursor: pointer; }
-.sp-head { display: flex; border-bottom: 1px solid var(--line); padding: 4px; overflow-x: auto; padding-right: 40px; }
-.tab { background: none; border: none; color: var(--muted); padding: 10px 10px; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; min-height: 40px; }
-.tab.on { color: var(--txt); border-bottom-color: var(--accent); }
-.sp-body { flex: 1; overflow-y: auto; padding: 12px; }
 .tabpane { display: none; }
 .sp-body.tab-scenes #pane-scenes, .sp-body.tab-tokens #pane-tokens, .sp-body.tab-handouts #pane-handouts,
 .sp-body.tab-audio #pane-audio, .sp-body.tab-dice #pane-dice, .sp-body.tab-conn #pane-conn,
@@ -113,7 +97,6 @@ h1 { margin: 0 0 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* ---------- barra inferior ---------- */
-.bottombar { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 10px; align-items: flex-end; padding: 8px 10px; background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(6px); overflow-x: auto; }
 .players-dock { display: flex; gap: 12px; flex: 1; min-width: 0; overflow-x: auto; padding: 2px; }
 .player-chip { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 74px; }
 .p-icon { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 1.2rem; color: #101223; cursor: pointer; border: 2px solid rgba(255,255,255,.25); overflow: hidden; }
@@ -214,20 +197,82 @@ input[type="range"] { flex: 1; accent-color: var(--accent); min-height: 30px; }
 .small-text { font-size: 0.8rem; }
 
 /* ---------- responsivo ---------- */
+
+/* =====================================================================
+   Interface v2: dock de ferramentas flutuante, painel em trilho recolhível, barra inferior flutuante
+   ===================================================================== */
+:root { --glass: color-mix(in srgb, var(--panel) 80%, transparent); --shadow: 0 10px 34px rgba(0,0,0,.5); --rail: 54px; --edge: 10px; }
+
+/* ---------- dock de ferramentas (esquerda, centralizado na vertical) ---------- */
+.dock { position: absolute; left: var(--edge); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; background: var(--glass); border: 1px solid var(--line); border-radius: 18px; backdrop-filter: blur(12px); box-shadow: var(--shadow); max-height: calc(100vh - 130px); overflow-y: auto; overflow-x: visible; scrollbar-width: none; z-index: 20; }
+.dock::-webkit-scrollbar { display: none; }
+.dock .tsep { width: 26px; height: 1px; margin: 4px 0; background: var(--line); flex: none; }
+.tbtn { position: relative; width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; background: transparent; border: 1px solid transparent; color: var(--txt); border-radius: 12px; font-size: 1.15rem; cursor: pointer; transition: background .12s, border-color .12s, transform .08s; }
+.tbtn:hover { background: var(--panel2); border-color: var(--line); }
+.tbtn:active { transform: scale(.94); }
+.tbtn.active { background: #2b4a75; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(124,179,233,.22); }
+.tbtn:disabled { opacity: .35; }
+
+/* dicas ao passar o mouse (rótulo curto da ferramenta) */
+[data-tip] { position: relative; }
+[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: calc(100% + 12px); top: 50%; transform: translateY(-50%); background: #080a12; border: 1px solid var(--line); color: var(--txt); padding: 5px 10px; border-radius: 8px; font-size: .78rem; white-space: nowrap; pointer-events: none; z-index: 500; box-shadow: var(--shadow); }
+.sp-head [data-tip]:hover::after { left: auto; right: calc(100% + 12px); }
+@media (hover: none) { [data-tip]:hover::after { display: none; } }
+
+/* ---------- opções da ferramenta (barra de contexto no topo) ---------- */
+.subtools { position: absolute; top: var(--edge); left: 50%; transform: translateX(-50%); background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px; width: max-content; max-width: min(760px, calc(100vw - 150px)); z-index: 30; backdrop-filter: blur(12px); box-shadow: var(--shadow); }
+.subtools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; } /* vários grupos de opções por linha: o painel ocupa pouco do mapa */
+.subtools .chiprow { margin: 3px 0; }
+.subtools .chiplabel { min-width: 0; }
+.subtools > .row, .subtools > div:not(.chiprow) { flex-basis: 100%; }
+#ui { user-select: none; -webkit-user-select: none; } /* arrastar no mapa não seleciona texto das barras */
+#ui .inp, #ui textarea, #ui input { user-select: text; -webkit-user-select: text; }
+.subtools { padding: 7px 12px; }
+.subtools .chip { min-height: 28px; padding: 3px 10px; font-size: .8rem; }
+.subtools .btn { min-height: 30px; padding: 4px 10px; font-size: .85rem; }
+.subtools .chiplabel { font-size: .74rem; }
+body.drawing .subtools, body.drawing .dock { pointer-events: none; opacity: .45; transition: opacity .12s; } /* enquanto desenha, as barras não atrapalham */
+.chip { transition: background .12s, border-color .12s; }
+.chip:hover { border-color: var(--accent); }
+
+/* ---------- painel lateral: conteúdo + trilho de ícones, recolhível ---------- */
+#sidepanel { position: absolute; top: var(--edge); right: var(--edge); bottom: 100px; width: min(390px, calc(100vw - 2 * var(--edge))); display: grid; grid-template-columns: minmax(0, 1fr) var(--rail); background: var(--glass); border: 1px solid var(--line); border-radius: 18px; backdrop-filter: blur(12px); box-shadow: var(--shadow); overflow: hidden; z-index: 20; transition: width .18s ease; }
+#sidepanel.collapsed { width: var(--rail); bottom: auto; grid-template-columns: var(--rail); }
+#sidepanel.collapsed .sp-body { display: none; }
+.sp-head { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-left: 1px solid var(--line); background: rgba(0,0,0,.2); overflow-y: auto; scrollbar-width: none; }
+#sidepanel.collapsed .sp-head { grid-column: 1; border-left: none; }
+.sp-toggle, .tab { position: relative; flex: none; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; background: transparent; border: 1px solid transparent; border-radius: 12px; color: var(--muted); font-size: 1.1rem; cursor: pointer; padding: 0; min-height: 0; }
+.sp-toggle { color: var(--txt); margin-bottom: 4px; border-bottom: 1px solid var(--line); border-radius: 12px; }
+.sp-toggle:hover, .tab:hover { background: var(--panel2); color: var(--txt); }
+.tab.on { background: #2b4a75; color: #fff; border-color: var(--accent); }
+.sp-body { grid-column: 1; grid-row: 1; overflow-y: auto; padding: 14px 16px; min-width: 0; }
+.sp-title { font-weight: 600; font-size: 1rem; margin: 0 0 10px; color: var(--txt); letter-spacing: .01em; }
+
+/* ---------- barra inferior (jogadores, dados, relógio) ---------- */
+.bottombar { position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--edge); width: max-content; max-width: calc(100vw - 2 * var(--edge)); display: flex; gap: 12px; align-items: flex-end; padding: 8px 12px; background: var(--glass); border: 1px solid var(--line); border-radius: 20px; backdrop-filter: blur(12px); box-shadow: var(--shadow); overflow-x: auto; z-index: 20; }
+#token-bars { left: calc(var(--edge) + 72px); bottom: 100px; }
+
+/* ---------- alinhar a grade ---------- */
+.align-bar { position: fixed; top: var(--edge); left: 50%; transform: translateX(-50%); z-index: 160; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; padding: 10px 14px; background: var(--glass); border: 1px solid #7a6420; border-radius: 16px; backdrop-filter: blur(12px); box-shadow: var(--shadow); max-width: calc(100vw - 2 * var(--edge)); }
+.align-bar b { color: #ffd65a; }
+.align-info { font-variant-numeric: tabular-nums; color: #ffd65a; }
+
+/* ---------- telas menores: dock mais compacto, painel vira gaveta inferior ---------- */
 @media (max-width: 900px) {
-  #sidepanel { top: auto; right: 0; left: 0; bottom: 0; width: 100% !important; max-width: none; border-radius: 16px 16px 0 0; max-height: 62vh; transform: translateY(calc(100% - 46px)); transition: transform .25s; }
-  #sidepanel:not(.collapsed) { transform: translateY(0); }
-  #sidepanel.collapsed { width: 100%; }
-  .toolbar { flex-wrap: nowrap; }
-  .bottombar { flex-wrap: nowrap; }
-  .players-dock { max-width: 40vw; }
+  .dock { padding: 6px; gap: 2px; max-height: calc(100vh - 190px); }
+  .tbtn { width: 40px; height: 40px; font-size: 1.05rem; }
+  .subtools { max-width: calc(100vw - 20px); top: var(--edge); }
+  #sidepanel { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 64vh; border-radius: 18px 18px 0 0; grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  #sidepanel.collapsed { width: 100%; grid-template-columns: 1fr; }
+  .sp-head { grid-column: 1; grid-row: 1; flex-direction: row; justify-content: flex-start; padding: 6px 8px; border-left: none; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
+  .sp-toggle { margin: 0 6px 0 0; border-bottom: none; border-right: 1px solid var(--line); border-radius: 12px; }
+  .sp-body { grid-column: 1; grid-row: 2; }
+  .bottombar { bottom: 62px; }
+  #token-bars { bottom: 128px; }
 }
 @media (max-width: 600px) {
-  :root { font-size: 14px; }
-  .toolbar { top: 6px; left: 6px; padding: 6px; }
-  .toolbar.player-tools { left: 6px; transform: none; }
-  .subtools { top: 66px; left: 6px; }
-  .bottombar { left: 6px; right: 6px; bottom: 6px; }
+  :root { font-size: 14px; --edge: 6px; }
+  .dock { max-height: calc(100vh - 230px); }
   .quick-dice input { width: 64px; }
   .clock-box { flex-direction: column; gap: 4px; }
 }

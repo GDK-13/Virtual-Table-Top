@@ -1,3 +1,4 @@
+import { detectGrid, normOff as gridNormOff } from './grid.js';
 // ui.js — interface: lobby, tela de entrada, barras, painéis, menus e diálogos
 import { App, el, escapeHtml, clamp, COLORS8, uid, deepClone } from './util.js';
 import { CONDITIONS } from './tokens.js';
@@ -191,8 +192,8 @@ export class UI {
 
   // ---------- barra de ferramentas (mestre) ----------
   buildToolbar() {
-    const bar = el('div', { id: 'toolbar', class: 'toolbar' });
-    const btn = (id, label, title, onclick, cls = '') => el('button', { id: `tool-${id}`, class: `tbtn ${cls}`, title, onclick }, label);
+    const bar = el('div', { id: 'toolbar', class: 'toolbar dock' });
+    const btn = (id, label, title, onclick, cls = '') => el('button', { id: `tool-${id}`, class: `tbtn ${cls}`, title, 'data-tip': title.replace(/\s*\(.*$/, ''), 'aria-label': title, onclick }, label);
     const setTool = (t) => {
       App.input.tool = t;
       bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active'));
@@ -258,11 +259,13 @@ export class UI {
       sub.classList.remove('hidden');
       const sc = App.state.scene();
       sub.append(
-        chip('Ferramenta', [['brush', 'Pincel'], ['rect', 'Retângulo'], ['poly', 'Polígono']], App.input.sub.fogShape, (v) => App.input.sub.fogShape = v),
+        chip('Ferramenta', [['brush', 'Pincel'], ['cells', 'Células'], ['rect', 'Retângulo'], ['poly', 'Polígono']], App.input.sub.fogShape, (v) => App.input.sub.fogShape = v),
+        chip('Encaixe', [['1', 'Na grade'], ['0', 'Livre']], App.input.sub.fogSnap ? '1' : '0', (v) => App.input.sub.fogSnap = v === '1'),
         chip('Ação', [['reveal', 'Revelar'], ['cover', 'Cobrir']], App.input.sub.fogReveal ? 'reveal' : 'cover', (v) => App.input.sub.fogReveal = v === 'reveal'),
         chip('Pincel', [['1', '1 cel.'], ['2', '2'], ['3', '3'], ['5', '5']], String(App.input.sub.brushCells), (v) => App.input.sub.brushCells = +v),
         chip('Modo', [['manual', 'Manual'], ['auto', 'Automático'], ['mixed', 'Misto']], sc.fog.mode, (v) => { sc.fog.mode = v; App.state.markDirty(); App.fog.invalidate(true); }),
         chip('Escopo', [['shared', 'Compartilhada'], ['individual', 'Individual']], sc.fog.scope, (v) => { sc.fog.scope = v; App.state.markDirty(); App.fog.invalidate(true); }),
+        chip('Bordas', [['1', 'Suaves'], ['0', 'Duras']], sc.fog.soft === false ? '0' : '1', (v) => { sc.fog.soft = v === '1'; App.state.markDirty(); App.fog.invalidate(true); }),
         el('div', { class: 'row' },
           el('button', { class: 'btn small', onclick: () => { const op = App.fog.revealAll(); App.undo.pushFog(op); } }, 'Revelar tudo'),
           el('button', { class: 'btn small', onclick: () => { const op = App.fog.coverAll(); App.undo.pushFog(op); } }, 'Cobrir tudo'),
@@ -293,10 +296,13 @@ export class UI {
   buildSidePanel() {
     const isGm = App.state.isHost;
     const tabs = isGm
-      ? [['scenes', 'Cenas'], ['tokens', 'Tokens'], ['handouts', 'Handouts'], ['audio', 'Áudio'], ['dice', 'Dados'], ['tpl', 'Gabaritos'], ['conn', 'Conexão']]
-      : [['dice', 'Dados'], ['tpl', 'Gabaritos'], ['audio', 'Áudio'], ['notes', 'Notas']];
-    const head = el('div', { class: 'sp-head' }, tabs.map(([id, label], i) => el('button', { class: `tab ${i === 0 ? 'on' : ''}`, 'data-tab': id, onclick: (e) => { head.querySelectorAll('.tab').forEach(t => t.classList.remove('on')); e.target.classList.add('on'); body.className = `sp-body tab-${id}`; this._onTab(id); } }, label)));
-    const body = el('div', { class: 'sp-body tab-' + tabs[0][0] },
+      ? [['scenes', '🗺', 'Cenas'], ['tokens', '◉', 'Tokens'], ['handouts', '📜', 'Handouts'], ['audio', '🎵', 'Áudio'], ['dice', '🎲', 'Dados'], ['tpl', '◎', 'Gabaritos'], ['conn', '📶', 'Conexão']]
+      : [['dice', '🎲', 'Dados'], ['tpl', '◎', 'Gabaritos'], ['audio', '🎵', 'Áudio'], ['notes', '📝', 'Notas']];
+    let saved = null, savedTab = null;
+    try { saved = localStorage.getItem('vtt-panel'); savedTab = localStorage.getItem('vtt-panel-tab'); } catch (e) {}
+    const first = tabs.find(t => t[0] === savedTab) || tabs[0];
+    const body = el('div', { class: 'sp-body tab-' + first[0] },
+      el('div', { class: 'sp-title', id: 'sp-title' }, first[2]),
       el('div', { class: 'tabpane', id: 'pane-scenes' }),
       el('div', { class: 'tabpane', id: 'pane-tokens' }),
       el('div', { class: 'tabpane', id: 'pane-handouts' }),
@@ -306,11 +312,26 @@ export class UI {
       el('div', { class: 'tabpane', id: 'pane-notes' }),
       el('div', { class: 'tabpane', id: 'pane-tpl' }),
     );
-    const panel = el('div', { id: 'sidepanel', class: isGm ? '' : 'player' },
-      el('button', { class: 'sp-toggle', title: 'Recolher/expandir', onclick: () => panel.classList.toggle('collapsed') }, '☰'),
-      head, body);
+    const panel = el('div', { id: 'sidepanel', class: (isGm ? '' : 'player') + (saved === 'open' ? '' : ' collapsed') });
+    const setCollapsed = (c) => { panel.classList.toggle('collapsed', c); try { localStorage.setItem('vtt-panel', c ? 'closed' : 'open'); } catch (e) {} };
+    const select = (id, label) => {
+      rail.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === id));
+      body.className = `sp-body tab-${id}`; body.querySelector('#sp-title').textContent = label;
+      try { localStorage.setItem('vtt-panel-tab', id); } catch (e) {}
+      this._onTab(id);
+    };
+    const rail = el('div', { class: 'sp-head' },
+      el('button', { class: 'sp-toggle', title: 'Recolher / expandir o painel', 'data-tip': 'Painel', onclick: () => setCollapsed(!panel.classList.contains('collapsed')) }, '☰'),
+      ...tabs.map(([id, icon, label]) => el('button', {
+        class: `tab ${id === first[0] ? 'on' : ''}`, 'data-tab': id, title: label, 'data-tip': label,
+        onclick: () => { // clicar numa aba recolhida abre; clicar na aba ativa de um painel aberto recolhe
+          if (panel.classList.contains('collapsed')) { setCollapsed(false); select(id, label); }
+          else if (body.classList.contains('tab-' + id)) setCollapsed(true);
+          else select(id, label);
+        } }, icon)));
+    panel.append(body, rail);
     this.root.appendChild(panel);
-    this._onTab(tabs[0][0]);
+    this._onTab(first[0]);
   }
   _onTab(id) {
     if (id === 'scenes') this.refreshScenes();
@@ -404,6 +425,51 @@ export class UI {
       file, status, remove));
   }
 
+  // ---------- alinhar a grade ----------
+  showGridAlignBar() {
+    this.hideGridAlignBar();
+    const bar = el('div', { class: 'align-bar', id: 'align-bar' },
+      el('b', {}, 'Alinhar grade'),
+      el('span', { class: 'align-info', id: 'align-info' }),
+      el('span', { class: 'hint' }, 'Arraste para mover · Alt+roda ou + / − muda a célula · setas ajustam 1 px (Shift: 10)'),
+      el('button', { class: 'btn', onclick: () => this.detectGridFromMap() }, 'Detectar'),
+      el('button', { class: 'btn', onclick: () => { App.input.endGridAlign(); this.startGridCalibrate(); } }, '2 pontos'),
+      el('button', { class: 'btn primary', onclick: () => App.input.endGridAlign() }, 'Concluir'));
+    document.body.appendChild(bar);
+    this.updateGridAlignBar();
+  }
+  hideGridAlignBar() { document.getElementById('align-bar')?.remove(); }
+  updateGridAlignBar() {
+    const i = document.getElementById('align-info'); if (!i) return;
+    const g = App.state.scene().grid;
+    i.textContent = `${g.size.toFixed(1)} px · deslocamento ${gridNormOff(g.offX, g.size).toFixed(0)}, ${gridNormOff(g.offY, g.size).toFixed(0)}`;
+  }
+  startGridCalibrate() {
+    App.input._calibrate = { pts: [], n: null };
+    this.promptText('Quantas células há entre os dois pontos?', '10').then(n => { if (App.input._calibrate) App.input._calibrate.n = parseFloat(n) || 10; });
+  }
+  async detectGridFromMap() { // procura a repetição das linhas no mapa e entra no modo de alinhar para o ajuste fino
+    const sc = App.state.scene();
+    if (!sc.mapAsset) { this.toast('Envie o mapa da cena primeiro.', 'warn'); return; }
+    this.toast('Procurando a grade no mapa…', 'info');
+    const img = await App.assets.getImage(sc.mapAsset);
+    if (!img || !img.naturalWidth) { this.toast('Não consegui ler o mapa.', 'warn'); return; }
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0, w, h);
+    const px = cx.getImageData(0, 0, w, h).data, gray = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) gray[i] = px[i * 4] * 0.299 + px[i * 4 + 1] * 0.587 + px[i * 4 + 2] * 0.114;
+    const r = detectGrid(w, h, gray, { minSize: Math.max(10, 24 * k), maxSize: 400 * k });
+    if (!r || r.confidence < 0.3) { this.toast('Não achei uma grade nítida neste mapa. Alinhe à mão (arraste) ou calibre com 2 pontos.', 'warn'); App.input.startGridAlign(); return; }
+    const mapK = (sc.mapW || img.naturalWidth) / img.naturalWidth / k; // pixels analisados → pixels do mapa da cena
+    const size = Math.round(r.size * mapK * 10) / 10;
+    Object.assign(sc.grid, { size, offX: gridNormOff(r.offX * mapK, size), offY: gridNormOff(r.offY * mapK, size) });
+    App.input._gridChanged();
+    this.toast(`Grade detectada: ${size} px (confiança ${Math.round(r.confidence * 100)}%). Ajuste fino se precisar.`, 'ok');
+    App.input.startGridAlign();
+  }
+
   gridDialog() {
     const sc = App.state.scene(); const g = sc.grid;
     const num = (label, val, cb, step = 1) => {
@@ -415,16 +481,17 @@ export class UI {
     unit.addEventListener('input', () => { g.unit = unit.value; App.state.markDirty(); });
     const cal = el('button', { class: 'btn', onclick: () => {
       this.toast('Clique em dois pontos distantes (cruzamento de grade) para calibrar.', 'info', 4000);
-      ov.remove();
-      App.input._calibrate = { pts: [], n: null };
-      this.promptText('Quantas células há entre os dois pontos?', '10').then(n => { App.input._calibrate.n = parseFloat(n) || 10; });
+      ov.remove(); this.startGridCalibrate();
     } }, 'Calibrar (2 pontos)');
+    const alignBtn = el('button', { class: 'btn primary', onclick: () => { ov.remove(); App.input.startGridAlign(); } }, 'Alinhar no mapa (arrastar)');
+    const detectBtn = el('button', { class: 'btn', onclick: () => { ov.remove(); this.detectGridFromMap(); } }, 'Detectar automaticamente');
     const ov = this.modal('Grade', el('div', { class: 'col' },
       num('Tamanho da célula (px)', g.size, v => { g.size = Math.max(8, v); App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty(); }, 5),
       num('Deslocamento X (px)', g.offX, v => { g.offX = v; App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty(); }),
       num('Deslocamento Y (px)', g.offY, v => { g.offY = v; App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty(); }),
       el('label', { class: 'gridrow' }, el('span', {}, 'Unidade'), unit),
       num('Escala (unidades por célula)', g.scale, v => { g.scale = v || 1; App.state.markDirty(); App.state.broadcastGrid(); App.render.dirty(); }, 0.5),
+      el('div', { class: 'row' }, alignBtn, detectBtn),
       cal,
       el('p', { class: 'hint' }, 'Padrão: 1 célula = 1,5 m. A calibragem mede dois pontos e ajusta o tamanho da célula.'),
     ));
@@ -497,6 +564,7 @@ export class UI {
       el('option', { value: 'hidden', selected: t.visibility === 'hidden' }, 'Oculto (só mestre)'),
       el('option', { value: 'los', selected: t.visibility === 'los' }, 'Revelado por linha de visão'));
     const visionInp = el('input', { class: 'inp', type: 'number', value: t.vision || 0, min: 0, step: 1 });
+    const dimInp = el('input', { class: 'inp', type: 'number', value: t.visionDim || 0, min: 0, step: 1 });
     const nameVis = el('input', { type: 'checkbox', checked: t.nameVisible !== false ? true : null });
     const arrow = el('input', { type: 'checkbox', checked: t.arrow ? true : null });
     const rot = el('input', { class: 'inp', type: 'number', value: t.rotation || 0, step: 15 });
@@ -630,7 +698,8 @@ export class UI {
           el('label', { class: 'chk' }, nameVis, ' Nome visível a todos'),
           el('label', {}, 'Tamanho'), sizeInp,
           el('label', {}, 'Visibilidade'), visSel,
-          el('label', {}, 'Visão (células; 0 = não enxerga)'), visionInp,
+          el('label', {}, 'Visão com luz plena (células; 0 = não enxerga)'), visionInp,
+          el('label', {}, 'Penumbra: alcance extra com luz fraca (células)'), dimInp,
           el('label', { class: 'chk' }, arrow, ' Setinha de direção'), rot ? el('div', { class: 'row' }, el('span', { class: 'hint' }, 'Rotação'), rot) : null,
           el('label', {}, 'Tipo'), typeSel,
         ),
@@ -653,7 +722,7 @@ export class UI {
       el('button', { class: 'btn primary', onclick: async () => {
         t.name = nameInp.value.trim() || 'Token';
         t.nameVisible = nameVis.checked; t.size = parseFloat(sizeInp.value) || 1;
-        t.visibility = visSel.value; t.vision = parseFloat(visionInp.value) || 0;
+        t.visibility = visSel.value; t.vision = parseFloat(visionInp.value) || 0; t.visionDim = Math.max(0, parseFloat(dimInp.value) || 0);
         t.arrow = arrow.checked; t.rotation = parseFloat(rot.value) || 0; t.type = typeSel.value;
         t.img = imgHash;
         if (token) Object.assign(token, t); // só ao salvar (Cancelar descarta as edições)
@@ -664,7 +733,7 @@ export class UI {
           const { newToken } = await import('./tokens.js');
           App.state.hostAddToken(newToken(atPos.x, atPos.y, t)); // push + broadcast + invalida névoa
         } else {
-          App.tokens.libAddItem({ name: t.name, img: t.img, size: t.size, vision: t.vision, folderId: App.tokens.libFolder, nameVisible: t.nameVisible, visibility: t.visibility, arrow: t.arrow, rotation: t.rotation, type: t.type, conditions: t.conditions, auras: t.auras, sounds: t.sounds, bars: t.bars });
+          App.tokens.libAddItem({ name: t.name, img: t.img, size: t.size, vision: t.vision, visionDim: t.visionDim, folderId: App.tokens.libFolder, nameVisible: t.nameVisible, visibility: t.visibility, arrow: t.arrow, rotation: t.rotation, type: t.type, conditions: t.conditions, auras: t.auras, sounds: t.sounds, bars: t.bars });
         }
         this.refreshTokensLib();
       } }, 'Salvar'),

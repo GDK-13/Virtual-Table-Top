@@ -81,18 +81,21 @@ export class Fog {
     const keys = new Set(['shared', 'gmview']);
     if (sc.fog.scope === 'individual') for (const [, p] of App.state.participants) if (p.playerId) keys.add(p.playerId);
     const stamp = uid('st');
-    const cache = new Map(); // o polígono de um token é calculado uma vez, mesmo usado em várias chaves (shared, gmview, jogadores)
+    const cache = new Map();
     for (const key of keys) {
-      const polys = [];
-      for (const tok of this.visionTokens(key)) {
-        const R = tok.vision * sc.grid.size;
+      const polys = [], dim = [];
+      const poly = (tok, R) => { // o polígono de um token/raio é calculado uma vez, mesmo usado em várias chaves
         const ck = tok.id + '|' + tok.x + '|' + tok.y + '|' + R;
-        let poly = cache.get(ck);
-        if (!poly) { poly = Fog.visPolygon({ x: tok.x, y: tok.y }, segs, R); cache.set(ck, poly); }
-        polys.push(poly);
+        let pl = cache.get(ck);
+        if (!pl) { pl = Fog.visPolygon({ x: tok.x, y: tok.y }, segs, R); cache.set(ck, pl); }
+        return pl;
+      };
+      for (const tok of this.visionTokens(key)) {
+        polys.push(poly(tok, tok.vision * sc.grid.size));
+        if (tok.visionDim > 0) dim.push(poly(tok, (tok.vision + tok.visionDim) * sc.grid.size)); // penumbra: alcance extra com luz fraca
       }
-      this.vis.set(key, { polys, stamp });
-      this._updateExplored(key, polys);
+      this.vis.set(key, { polys, dim, stamp });
+      this._updateExplored(key, [...polys, ...dim]);
     }
   }
 
@@ -117,6 +120,10 @@ export class Fog {
       // restaura do persistido
       const sc = this.scene();
       const saved = sc.fog.explored?.[key];
+      if (!saved) { // chave nova (jogador que entrou): herda o que já foi revelado/coberto à mão, em ordem
+        const x = c.getContext('2d');
+        for (const op of sc.fog.painted || []) this._paintOp(x, op);
+      }
       if (saved) {
         const img = new Image();
         img.onload = () => { c.getContext('2d').drawImage(img, 0, 0); c._rev = (c._rev || 0) + 1; this._onExploredLoaded(); };
@@ -145,9 +152,6 @@ export class Fog {
       poly.forEach((p, i) => i ? ctx.lineTo(p.x * this.scale, p.y * this.scale) : ctx.moveTo(p.x * this.scale, p.y * this.scale));
       ctx.closePath(); ctx.fill();
     }
-    // áreas pintadas como reveladas também viram exploradas
-    const sc = this.scene();
-    for (const op of sc.fog.painted || []) if (op.reveal) this._paintOp(ctx, op);
     c._rev = (c._rev || 0) + 1;
     this._saveExploredSoon(key);
   }
@@ -167,24 +171,12 @@ export class Fog {
       App.state.markDirty();
     }
   }
-  _paintOp(ctx, op) {
-    const s = this.scale;
-    ctx.fillStyle = op.reveal ? '#fff' : '#000';
-    if (op.shape === 'circle') {
-      ctx.beginPath(); ctx.arc(op.x * s, op.y * s, op.r * s, 0, Math.PI * 2);
-      ctx.globalCompositeOperation = op.reveal ? 'source-over' : 'destination-out';
-      ctx.fill(); ctx.globalCompositeOperation = 'source-over';
-    } else if (op.shape === 'rect') {
-      const [x, y, w, h] = [Math.min(op.a.x, op.b.x) * s, Math.min(op.a.y, op.b.y) * s, Math.abs(op.a.x - op.b.x) * s, Math.abs(op.a.y - op.b.y) * s];
-      ctx.globalCompositeOperation = op.reveal ? 'source-over' : 'destination-out';
-      ctx.fillRect(x, y, w, h); ctx.globalCompositeOperation = 'source-over';
-    } else if (op.shape === 'poly') {
-      ctx.beginPath();
-      op.pts.forEach((p, i) => i ? ctx.lineTo(p.x * s, p.y * s) : ctx.moveTo(p.x * s, p.y * s));
-      ctx.closePath();
-      ctx.globalCompositeOperation = op.reveal ? 'source-over' : 'destination-out';
-      ctx.fill(); ctx.globalCompositeOperation = 'source-over';
-    }
+  _paintOp(ctx, op) { // revelar acende; cobrir apaga (máscaras de alfa: revelado/explorado)
+    ctx.save();
+    ctx.fillStyle = ctx.strokeStyle = '#fff';
+    ctx.globalCompositeOperation = op.reveal ? 'source-over' : 'destination-out';
+    drawPaintOp(ctx, op, this.scale);
+    ctx.restore();
   }
   renderPainted(sc) {
     if (!this.revealedCanvas) return;
@@ -211,7 +203,7 @@ export class Fog {
     this.paintSeq++;
     this.ensureCanvases();
     this._paintOp(this.revealedCanvas.getContext('2d'), full);
-    if (op.reveal) for (const key of this.explored.keys()) { this._paintOp(this.explored.get(key).getContext('2d'), full); this._saveExplored(key); }
+    for (const key of this.explored.keys()) { this._paintOp(this.explored.get(key).getContext('2d'), full); this.explored.get(key)._rev = (this.explored.get(key)._rev || 0) + 1; this._saveExplored(key); } // revelar e cobrir valem para a memória
     this.invalidate(true);
     App.state.markDirty();
     return full;
@@ -234,6 +226,7 @@ export class Fog {
     const v = this.vis.get(key);
     if (!v) return false;
     for (const poly of v.polys) if (pointInPoly({ x, y }, poly)) return true;
+    for (const poly of v.dim || []) if (pointInPoly({ x, y }, poly)) return true; // na penumbra ainda se vê (com luz fraca)
     return false;
   }
   pointExplored(part, x, y) {
@@ -250,7 +243,7 @@ export class Fog {
     const sc = this.scene();
     const key = this.scopeKey(part);
     const v = this.vis.get(key) || { polys: [] };
-    const out = { mode: sc.fog.mode, scope: sc.fog.scope, polys: v.polys, painted: sc.fog.painted || [], seq: App.state.nextSeq() };
+    const out = { mode: sc.fog.mode, scope: sc.fog.scope, soft: sc.fog.soft !== false, polys: v.polys, dim: v.dim || [], painted: sc.fog.painted || [], seq: App.state.nextSeq() };
     // máscara de exploração (imagem comprimida) só quando muda — nunca a cada fog.update
     const exSeq = this.exploredSeq.get(key) || 0;
     if (full || exSeq !== (part._lastFogExpSeq ?? -1)) {
@@ -297,31 +290,14 @@ export class Fog {
     const sc = this.scene(); if (!sc) return null;
     const v = this.vis.get(key) || { polys: [] };
     const ex = this.exploredCanvas(key);
-    const stamp = `${v.stamp}|${this.paintSeq}|${ex._rev || 0}|${sc.fog.mode}`;
+    const draft = this.draftOp;
+    const stamp = `${v.stamp}|${this.paintSeq}|${ex._rev || 0}|${sc.fog.mode}|${sc.fog.soft !== false}|${draft ? (draft.pts?.length || 0) + ':' + (draft.cells?.length || 0) : 0}`;
     if (!this._localCache) this._localCache = new Map();
     const cached = this._localCache.get(key);
     if (cached && cached.stamp === stamp) return cached.canvas;
-    const c = mkCanvas(this.maskW, this.maskH);
-    const ctx = c.getContext('2d');
-    const s = this.scale;
-    ctx.fillStyle = '#04060a';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = 0.5;
-    ctx.drawImage(ex, 0, 0);
-    ctx.restore();
-    ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#fff';
-    for (const op of sc.fog.painted || []) {
-      if (!op.reveal) continue;
-      drawPaintOp(ctx, op, s);
-    }
-    if (sc.fog.mode === 'auto' || sc.fog.mode === 'mixed') {
-      for (const poly of v.polys) {
-        ctx.beginPath();
-        poly.forEach((p, i) => i ? ctx.lineTo(p.x * s, p.y * s) : ctx.moveTo(p.x * s, p.y * s));
-        ctx.closePath(); ctx.fill();
-      }
-    }
-    ctx.restore();
+    const c = cached?.canvas && cached.canvas.width === this.maskW && cached.canvas.height === this.maskH ? cached.canvas : mkCanvas(this.maskW, this.maskH);
+    const painted = draft ? [...(sc.fog.painted || []), draft] : (sc.fog.painted || []); // a pincelada em curso aparece na hora (só no mestre)
+    composeFog(c, this.scale, { explored: ex, painted, bright: v.polys, dim: v.dim, auto: sc.fog.mode === 'auto' || sc.fog.mode === 'mixed', soft: softPx(sc.grid.size, this.scale, sc.fog.soft) });
     this._localCache.set(key, { canvas: c, stamp });
     return c;
   }
@@ -335,56 +311,80 @@ export class Fog {
       this.clientFog._key = `${v.mapW}x${v.mapH}`;
       this.clientFog._scale = scale;
     }
-    const c = this.clientFog, ctx = c.getContext('2d');
-    const s = c._scale;
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.fillStyle = 'rgba(4,6,10,1)';
-    ctx.fillRect(0, 0, c.width, c.height);
-    const vis = (x, y) => {
-      ctx.save();
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.fillStyle = '#fff';
-      ctx.beginPath(); ctx.arc(x * s, y * s, 1.6, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    };
-    // 1) explorado → meio-tom
+    const c = this.clientFog, s = c._scale;
+    // explorado (imagem comprimida enviada só quando muda)
     if (fog.explored && fog.explored !== this._lastExplored) {
       this._clientExploredImg = new Image();
-      this._clientExploredImg.onload = () => App.render?.dirty();
+      this._clientExploredImg.onload = () => { this.clientApply(App.state.view.fog); App.render?.dirty(); };
       this._clientExploredImg.src = fog.explored;
       this._lastExplored = fog.explored;
     }
-    if (this._clientExploredImg?.complete && this._clientExploredImg.naturalWidth) {
-      ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = 0.5;
-      ctx.drawImage(this._clientExploredImg, 0, 0, c.width, c.height);
-      ctx.restore();
-    }
-    // 2) áreas pintadas reveladas (manual/misto) → claras
-    ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#fff';
-    for (const op of fog.painted || []) {
-      if (!op.reveal) continue;
-      drawPaintOp(ctx, op, s);
-    }
-    ctx.restore();
-    // 3) polígonos de visão atuais → claros
-    const showAuto = fog.mode === 'auto' || fog.mode === 'mixed';
-    if (showAuto) {
-      ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#fff';
-      for (const poly of fog.polys || []) {
-        ctx.beginPath();
-        poly.forEach((p, i) => i ? ctx.lineTo(p.x * s, p.y * s) : ctx.moveTo(p.x * s, p.y * s));
-        ctx.closePath(); ctx.fill();
-      }
-      ctx.restore();
-    }
+    const img = this._clientExploredImg;
+    composeFog(c, s, {
+      explored: img?.complete && img.naturalWidth ? img : null,
+      painted: fog.painted || [], bright: fog.polys || [], dim: fog.dim || [],
+      auto: fog.mode === 'auto' || fog.mode === 'mixed',
+      soft: softPx(App.state.view.grid?.size || 100, s, fog.soft),
+    });
   }
 }
 
 function mkCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 
-function drawPaintOp(ctx, op, s) {
+// desenha uma operação pintada com o fillStyle/strokeStyle/composição já definidos em ctx. s = escala mapa→máscara
+export function drawPaintOp(ctx, op, s) {
   if (op.shape === 'circle') { ctx.beginPath(); ctx.arc(op.x * s, op.y * s, op.r * s, 0, Math.PI * 2); ctx.fill(); }
   else if (op.shape === 'rect') ctx.fillRect(Math.min(op.a.x, op.b.x) * s, Math.min(op.a.y, op.b.y) * s, Math.abs(op.a.x - op.b.x) * s, Math.abs(op.a.y - op.b.y) * s);
   else if (op.shape === 'poly') { ctx.beginPath(); op.pts.forEach((p, i) => i ? ctx.lineTo(p.x * s, p.y * s) : ctx.moveTo(p.x * s, p.y * s)); ctx.closePath(); ctx.fill(); }
+  else if (op.shape === 'stroke') { // uma pincelada inteira = uma operação (polilinha com pontas redondas)
+    const pts = op.pts || [];
+    if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0].x * s, pts[0].y * s, op.r * s, 0, Math.PI * 2); ctx.fill(); return; }
+    ctx.lineWidth = Math.max(1, op.r * 2 * s); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x * s, p.y * s) : ctx.moveTo(p.x * s, p.y * s)); ctx.stroke();
+  } else if (op.shape === 'cells') { // células inteiras da grade (alinhado à grade; o op carrega g/ox/oy, então vale em qualquer tela)
+    for (const [cx, cy] of op.cells || []) ctx.fillRect((op.ox + cx * op.g) * s, (op.oy + cy * op.g) * s, op.g * s + 0.5, op.g * s + 0.5);
+  }
 }
+function polyPath(ctx, poly, s) { ctx.beginPath(); poly.forEach((p, i) => i ? ctx.lineTo(p.x * s, p.y * s) : ctx.moveTo(p.x * s, p.y * s)); ctx.closePath(); }
+
+// borra uma camada sem depender de ctx.filter (Safari/Node): reduz pela metade várias vezes e amplia com suavização
+function blurLayer(l, px) {
+  if (px < 1.5) return l;
+  const f = Math.min(16, Math.max(2, Math.round(px)));
+  let cur = l, w = l.width, h = l.height, k = 1;
+  while (k < f) {
+    const nw = Math.max(1, Math.ceil(w / 2)), nh = Math.max(1, Math.ceil(h / 2));
+    const n = mkCanvas(nw, nh), c = n.getContext('2d'); c.imageSmoothingEnabled = true; c.drawImage(cur, 0, 0, nw, nh);
+    cur = n; w = nw; h = nh; k *= 2;
+  }
+  const out = mkCanvas(l.width, l.height), o = out.getContext('2d'); o.imageSmoothingEnabled = true; o.imageSmoothingQuality = 'high';
+  o.drawImage(cur, 0, 0, l.width, l.height);
+  return out;
+}
+function makeLayer(W, H, draw, soft) { const l = mkCanvas(W, H); const c = l.getContext('2d'); c.fillStyle = c.strokeStyle = '#fff'; draw(c); return soft ? blurLayer(l, soft) : l; }
+
+export const FOG_COLOR = '#04060a', MEMORY_CLEAR = 0.45, DIM_CLEAR = 0.7;
+// Compõe a máscara de névoa (escuro = coberto) em c. Camadas, da mais escura para a mais clara:
+//  explorado (memória, 45% claro) → revelado à mão (em ordem: revelar/cobrir) → penumbra (70%) → luz plena (100%)
+export function composeFog(c, s, o) {
+  const W = c.width, H = c.height, ctx = c.getContext('2d');
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, W, H); ctx.fillStyle = FOG_COLOR; ctx.fillRect(0, 0, W, H);
+  const soft = o.soft || 0;
+  const erase = (layer, alpha) => { ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.globalAlpha = alpha; ctx.drawImage(layer, 0, 0, W, H); ctx.restore(); };
+  if (o.explored) erase(makeLayer(W, H, (l) => { l.drawImage(o.explored, 0, 0, W, H); }, soft * 0.6), MEMORY_CLEAR);
+  const painted = o.painted || [];
+  if (painted.length) {
+    erase(makeLayer(W, H, (l) => { // as operações valem na ordem: revelar acende, cobrir apaga o que foi revelado antes
+      for (const op of painted) { l.globalCompositeOperation = op.reveal ? 'source-over' : 'destination-out'; drawPaintOp(l, op, s); }
+      l.globalCompositeOperation = 'source-over';
+    }, soft * 0.5), 1);
+  }
+  if (o.auto) {
+    if (o.dim?.length) erase(makeLayer(W, H, (l) => { for (const poly of o.dim) { polyPath(l, poly, s); l.fill(); } }, soft), DIM_CLEAR);
+    if (o.bright?.length) erase(makeLayer(W, H, (l) => { for (const poly of o.bright) { polyPath(l, poly, s); l.fill(); } }, soft), 1);
+  }
+  return c;
+}
+// largura do esmaecimento em pixels da máscara: ~0,09 célula
+export const softPx = (gridSize, s, enabled) => (enabled === false ? 0 : Math.max(0, Math.min(14, Math.round(0.09 * gridSize * s))));

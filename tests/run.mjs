@@ -11,6 +11,7 @@ const { Spatial } = await import('../js/spatial.js');
 const { parseExpr, rollAst } = await import('../js/dice.js');
 const { Fog } = await import('../js/fog.js');
 const { safeInitiative } = await import('../js/state.js');
+const { detectGrid, snapValue, tokenSnapMode, snapToken, cellOf, cellCenter, resizeAround, normOff } = await import('../js/grid.js');
 
 let ok = 0;
 const t = (name, fn) => { try { fn(); ok++; console.log('ok  ', name); } catch (e) { console.error('FALHOU', name, '\n', e.message); process.exitCode = 1; } };
@@ -84,6 +85,37 @@ t('iniciativa não vaza nome, valor nem id de token oculto', () => {
   const r = safeInitiative({ list: [{ tokenId: 'a', name: 'Orc', value: 15 }, { tokenId: 'b', name: 'Ana', value: 12 }], current: 0, round: 1 }, sc);
   assert.equal(r.list[0].name, '?'); assert.equal(r.list[0].value, null); assert.equal(r.list[0].tokenId, null);
   assert.equal(r.list[1].name, 'Ana'); assert.equal(r.list[1].value, 12);
+});
+
+// ---------- grade ----------
+t('grade: detecção automática, encaixe por tamanho, células e redimensionar', () => {
+// imagem sintética: ruído suave + linhas de grade a cada P px com deslocamento O
+function synth(w,h,P,Ox,Oy,noise=18,lineVal=70) {
+  const g=new Float32Array(w*h); let s=12345; const r=()=>((s=(s*1103515245+12345)&0x7fffffff)/0x7fffffff);
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+    let v=140+noise*(r()-0.5)*2+ 20*Math.sin(x/37)+15*Math.cos(y/53);
+    const dx=((x-Ox)%P+P)%P, dy=((y-Oy)%P+P)%P;
+    if (dx<1.2||dx>P-0.2||dy<1.2||dy>P-0.2) v-=lineVal;
+    g[y*w+x]=v;
+  }
+  return g;
+}
+for (const [P,Ox,Oy] of [[70,13,29],[100,0,0],[64,40,7],[120,55,90],[48,5,21]]) {
+  const w=1400,h=1000; const d=detectGrid(w,h,synth(w,h,P,Ox,Oy));
+  
+  assert.ok(d && Math.abs(d.size-P)<0.8, 'tamanho');
+  const dx=Math.min(Math.abs(d.offX-Ox%P), P-Math.abs(d.offX-Ox%P)), dy=Math.min(Math.abs(d.offY-Oy%P), P-Math.abs(d.offY-Oy%P));
+  assert.ok(dx<2.5&&dy<2.5, 'offset '+dx+' '+dy);
+}
+// sem grade: ruído só
+{ const w=800,h=600; const g=synth(w,h,70,0,0,30,0); const d=detectGrid(w,h,g); assert.ok(!d || d.confidence<0.35); }
+// encaixe
+const grid={size:100,offX:30,offY:-20};
+assert.deepEqual(snapToken(grid,172,181,1),{x:180,y:230}); // linhas x:30,130,230 / y:80,180,280 → centros
+assert.equal(tokenSnapMode(2),'vertex'); assert.equal(tokenSnapMode(3),'center'); assert.equal(tokenSnapMode(0.5),'half');
+assert.deepEqual(cellOf(grid,35,85),{cx:0,cy:0}); assert.deepEqual(cellCenter(grid,0,0),{x:80,y:130});
+assert.equal(snapValue(-170,100,30,'vertex'),-170); assert.equal(normOff(-20,100),80);
+const rs=resizeAround({size:100,offX:30,offY:0},50,230,0); assert.ok(Math.abs(rs.offX-30)<1e-9,'ponto fixo coincide com uma linha'+rs.offX);
 });
 
 console.log(`\n${ok} testes ok`);

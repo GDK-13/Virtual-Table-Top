@@ -94,3 +94,10 @@ vtt/
 `node tests/run.mjs` roda testes rápidos (dados e som espacial) sem navegador.
 
 `node tests/sim/run.mjs` roda a simulação host + jogadores + espectador (workers com rede falsa e Web Audio simulado; `LAT=120` muda a latência).
+
+## Grade, alinhamento e névoa (revisão)
+
+- **Grade** (`js/grid.js`): uma só regra de encaixe para tokens, paredes, régua, gabaritos e névoa. Token de tamanho ímpar encaixa no *centro* da célula; par, no *vértice*; menor que 1, em meia célula (Alt desliga).
+- **Alinhar grade ao mapa**: Painel de grade → "Alinhar no mapa" (arraste o mapa; Alt+roda ou +/− muda a célula; setas ajustam 1 px, Shift 10; Enter conclui) ou "Detectar automaticamente" (procura a repetição das linhas no mapa e entra no ajuste fino).
+- **Névoa**: bordas suaves; memória do explorado em penumbra; *visão com luz plena + penumbra* (campo "Penumbra" do token); "cobrir" apaga o que foi revelado; uma pincelada é uma operação só; pincel, células inteiras, retângulo (arrastar ou 2 cliques) e polígono (clique no 1º vértice, Enter ou duplo clique fecha); encaixe na grade opcional.
+- **Interface**: dock de ferramentas flutuante à esquerda, barra de opções no topo, painel lateral recolhível em trilho de ícones (lembra o estado) e barra inferior; no celular o painel vira gaveta inferior.

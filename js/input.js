@@ -1,13 +1,15 @@
 // input.js — ponteiro unificado (mouse/toque/caneta), gestos, ferramentas e atalhos
 import { App, clamp, dist, throttle, deepClone } from './util.js';
 import { newToken } from './tokens.js';
+import { snapPoint as gridSnap, snapToken, normOff, cellOf, cellRect, resizeAround } from './grid.js';
 
 const LONGPRESS = 480;
 
 export class Input {
   constructor() {
     this.tool = 'select';
-    this.sub = { wallKind: 'wall', wallMode: 'line', fogShape: 'brush', fogReveal: true, brushCells: 1.5 };
+    this.sub = { wallKind: 'wall', wallMode: 'line', fogShape: 'brush', fogReveal: true, brushCells: 1.5, fogSnap: true };
+    this.gridAlign = null; // modo "alinhar grade": { drag }
     this.pointers = new Map();
     this._space = false;
     this._draft = null;      // rascunho de parede/arco/poli/névoa/régua/gabarito
@@ -41,7 +43,11 @@ export class Input {
     c.addEventListener('pointermove', (e) => this._move(e));
     c.addEventListener('pointerup', (e) => this._up(e));
     c.addEventListener('pointercancel', (e) => this._up(e, true));
-    c.addEventListener('wheel', (e) => { e.preventDefault(); App.render.zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.12 : 0.89); }, { passive: false });
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (this.gridAlign && this.isGm() && (e.altKey || e.ctrlKey)) { this._gridResize(e.deltaY < 0 ? 1 : -1, e.shiftKey ? 5 : 1, this.map(e)); return; } // Alt/Ctrl + roda: tamanho da célula
+      App.render.zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.12 : 0.89);
+    }, { passive: false });
     c.addEventListener('contextmenu', (e) => { e.preventDefault(); this._contextMenu(e); });
     c.addEventListener('dblclick', (e) => this._dbl(e));
     addEventListener('keydown', (e) => this._key(e));
@@ -57,6 +63,7 @@ export class Input {
   // ================= baixo nível =================
   _down(e) {
     e.preventDefault();
+    document.body.classList.add('drawing');
     App.render.canvas.setPointerCapture?.(e.pointerId);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     clearTimeout(this._lpTimer);
@@ -72,6 +79,7 @@ export class Input {
     const mid = e.button === 1;
     const tok = App.tokens.tokenAt(p.x, p.y, 14); // calculado antes: o modo Ver como… também usa
     if (mid || this._space || this.tool === 'pan') { this._pan = { x: e.clientX, y: e.clientY }; return; }
+    if (this.gridAlign && this.isGm()) { const g = this.grid(); this.gridAlign.drag = { x0: p.x, y0: p.y, ox: g.offX, oy: g.offY }; return; } // alinhar grade: arrastar move a grade
     if (this.blocked()) {
       // Ver como…: edição bloqueada, mas abrir portas e mover tokens continuam permitidos
       if (this.isGm()) {
@@ -140,6 +148,7 @@ export class Input {
     }
     if (this._pan) { App.render.panBy(e.clientX - this._pan.x, e.clientY - this._pan.y); this._pan = { x: e.clientX, y: e.clientY }; return; }
     const p = this.map(e);
+    if (this.gridAlign?.drag) { const d = this.gridAlign.drag, g = this.grid(); g.offX = normOff(d.ox + (p.x - d.x0), g.size); g.offY = normOff(d.oy + (p.y - d.y0), g.size); App.ui?.updateGridAlignBar?.(); App.render.dirty(); return; }
     this._lastMap = p;
     if (this._epDrag) return this._epMove(p, e);
     if (this._drag) return this._dragMove(p, e);
@@ -149,11 +158,13 @@ export class Input {
 
   _up(e, cancel = false) {
     clearTimeout(this._lpTimer);
+    if (this.pointers.size <= 1) document.body.classList.remove('drawing');
     this.pointers.delete(e.pointerId);
     if (this.pointers.size < 2) this._pinch = null;
     if (cancel) { this._drag = null; this._selRect = null; this._draft = null; this._epDrag = null; App.render.dirty(); return; }
     const p = this.map(e);
     if (this._pan) { this._pan = null; return; }
+    if (this.gridAlign?.drag) { this.gridAlign.drag = null; this._gridChanged(); return; }
     if (this._epDrag) return this._epEnd();
     if (this._drag) return this._dragEnd(p);
     if (this._selRect) return this._selUp(p);
@@ -184,12 +195,28 @@ export class Input {
     App.render.addPing(p.x, p.y);
   }
 
-  _snapOrigin(p) {
-    const g = this.grid();
-    const cell = g.size;
-    const ox = g.offX % cell, oy = g.offY % cell;
-    if (this.rulerSnapCenter) return { x: Math.round((p.x - ox - cell / 2) / cell) * cell + cell / 2 + ox, y: Math.round((p.y - oy - cell / 2) / cell) * cell + cell / 2 + oy };
-    return { x: Math.round((p.x - ox) / cell) * cell + ox, y: Math.round((p.y - oy) / cell) * cell + oy };
+  // ================= alinhar a grade ao mapa =================
+  startGridAlign() {
+    if (!this.isGm()) return;
+    this.gridAlign = { drag: null };
+    this._cancelDrafts(); App.ui?.setTool?.('select');
+    App.ui?.showGridAlignBar();
+    App.render.dirty();
+  }
+  endGridAlign() {
+    this.gridAlign = null; App.ui?.hideGridAlignBar(); this._gridChanged(); App.render.dirty();
+  }
+  _gridChanged() { App.state.markDirty(); App.state.broadcastGrid(); App.fog.invalidate?.(true); App.spatial?.touch?.(); App.render.dirty(); }
+  _gridResize(dir, step, around) { // muda o tamanho mantendo o ponto sob o mouse (ou o centro da tela)
+    const g = this.grid(), ns = clamp(g.size + dir * step, 8, 2000);
+    const c = around || App.render.screenToMap(innerWidth / 2, innerHeight / 2);
+    Object.assign(g, resizeAround(g, ns, c.x, c.y));
+    App.ui?.updateGridAlignBar?.(); App.render.dirty(); clearTimeout(this._gridT); this._gridT = setTimeout(() => this._gridChanged(), 250);
+  }
+  _gridNudge(dx, dy) { const g = this.grid(); g.offX = normOff(g.offX + dx, g.size); g.offY = normOff(g.offY + dy, g.size); App.ui?.updateGridAlignBar?.(); App.render.dirty(); clearTimeout(this._gridT); this._gridT = setTimeout(() => this._gridChanged(), 250); }
+
+  _snapOrigin(p) { // origem da régua/gabarito: vértice, ou centro da célula (tecla G)
+    return gridSnap(this.grid(), p.x, p.y, this.rulerSnapCenter ? 'center' : 'vertex');
   }
 
   _rulerDown(p) {
@@ -271,12 +298,7 @@ export class Input {
     d.moved = true;
     const g = this.grid();
     let x = p.x, y = p.y;
-    if (!e.altKey) { // Alt desliga o encaixe. Tamanho ímpar (ou menor que 1): centro da célula; par: vértice
-      const n = Math.round(d.token?.size || 1), center = n % 2 === 1 || (d.token?.size || 1) < 1;
-      const sx = snapC(x, g.size, (g.offX % g.size) + (center ? g.size / 2 : 0));
-      const sy = snapC(y, g.size, (g.offY % g.size) + (center ? g.size / 2 : 0));
-      x = sx; y = sy;
-    }
+    if (!e.altKey) { const sn = snapToken(g, x, y, d.token?.size); x = sn.x; y = sn.y; } // Alt desliga o encaixe; ímpar=centro, par=vértice
     if (this.isGm()) {
       const t = App.tokens.byId(d.id); if (!t) return;
       t.x = x; t.y = y;
@@ -413,25 +435,46 @@ export class Input {
   }
 
   // ================= névoa =================
+  _fogPt(p, e) { return (this.sub.fogSnap && !e?.altKey) ? gridSnap(this.grid(), p.x, p.y, 'vertex') : p; }
   _fogDown(e, p) {
     if (!this.isGm()) return;
-    const shape = this.sub.fogShape;
-    if (shape === 'brush') {
-      this._draft = { type: 'fogbrush', reveal: this.sub.fogReveal, r: this.sub.brushCells * this.grid().size, last: null };
-      this._fogBrushAt(p);
-    } else if (shape === 'rect') {
-      if (!this._draft || this._draft.type !== 'fogrect') this._draft = { type: 'fogrect', a: p, b: p, reveal: this.sub.fogReveal };
-      else { this._draft.b = p; const op = { shape: 'rect', a: this._draft.a, b: this._draft.b, reveal: this._draft.reveal }; const full = App.fog.paint(op); App.undo.pushFog(full); this._draft = null; }
+    const shape = this.sub.fogShape, reveal = this.sub.fogReveal, g = this.grid();
+    if (shape === 'brush') { // uma pincelada = UMA operação (antes cada movimento gerava uma operação)
+      const op = { shape: 'stroke', pts: [p], r: this.sub.brushCells * g.size, reveal };
+      this._draft = { type: 'fogbrush', op, last: p }; App.fog.draftOp = op;
+    } else if (shape === 'cells') { // pinta células inteiras da grade
+      const op = { shape: 'cells', g: g.size, ox: normOff(g.offX, g.size), oy: normOff(g.offY, g.size), cells: [], reveal };
+      this._draft = { type: 'fogcells', op, seen: new Set(), n: Math.max(1, Math.round(this.sub.brushCells)) };
+      this._fogCellsAt(p); App.fog.draftOp = op;
+    } else if (shape === 'rect') { // arrastar OU clicar nos dois cantos
+      const q = this._fogPt(p, e);
+      if (!this._draft || this._draft.type !== 'fogrect') this._draft = { type: 'fogrect', a: q, b: q, a0: p, reveal, dragged: false };
+      else { this._draft.b = q; this._finishFogRect(); }
     } else if (shape === 'poly') {
-      if (!this._draft || this._draft.type !== 'fopoly') this._draft = { type: 'fopoly', pts: [p], reveal: this.sub.fogReveal };
-      else this._draft.pts.push(p);
+      const q = this._fogPt(p, e);
+      if (!this._draft || this._draft.type !== 'fopoly') this._draft = { type: 'fopoly', pts: [q], reveal };
+      else if (this._draft.pts.length >= 3 && dist(q.x, q.y, this._draft.pts[0].x, this._draft.pts[0].y) < g.size * 0.3) { this._finishFogPoly(); } // clicar no 1º vértice fecha o polígono (Enter e duplo clique também)
+      else { const l = this._draft.pts.at(-1); if (!l || l.x !== q.x || l.y !== q.y) this._draft.pts.push(q); } // o 2º clique do duplo clique não repete o vértice
     }
     App.render.dirty();
   }
-  _fogBrushAt(p) {
-    const op = { shape: 'circle', x: p.x, y: p.y, r: this._draft.r, reveal: this._draft.reveal };
-    const full = App.fog.paint(op);
-    if (!this._draft._first) { App.undo.pushFog(full); this._draft._first = true; } // um arraste = um passo
+  _fogCellsAt(p) { // n×n células em volta do ponteiro, sem repetir
+    const d = this._draft, g = this.grid(), c = cellOf(g, p.x, p.y), lo = -Math.floor((d.n - 1) / 2);
+    for (let dy = 0; dy < d.n; dy++) for (let dx = 0; dx < d.n; dx++) {
+      const cx = c.cx + lo + dx, cy = c.cy + lo + dy, k = cx + ',' + cy;
+      if (!d.seen.has(k)) { d.seen.add(k); d.op.cells.push([cx, cy]); }
+    }
+  }
+  _finishFogStroke() {
+    const d = this._draft; this._draft = null;
+    const op = d?.op; App.fog.draftOp = null;
+    if (op && ((op.pts && op.pts.length) || (op.cells && op.cells.length))) { const full = App.fog.paint(op); App.undo.pushFog(full); }
+    App.render.dirty();
+  }
+  _finishFogRect() {
+    const d = this._draft; this._draft = null;
+    if (d && Math.abs(d.a.x - d.b.x) > 2 && Math.abs(d.a.y - d.b.y) > 2) { const full = App.fog.paint({ shape: 'rect', a: d.a, b: d.b, reveal: d.reveal }); App.undo.pushFog(full); }
+    App.render.dirty();
   }
   _finishFogPoly() {
     if (this._draft.pts.length >= 3) {
@@ -466,8 +509,10 @@ export class Input {
     const d = this._draft;
     if (d.type === 'ruler') { d.b = this._snapOrigin(p); }
     else if (d.type === 'tpl') { d.b = p; }
-    else if (d.type === 'fogrect' || d.type === 'wallrect') { d.b = App.walls.snapPoint(p, { shift: e.shiftKey }); }
-    else if (d.type === 'fogbrush') { this._fogBrushAt(p); }
+    else if (d.type === 'wallrect') { d.b = App.walls.snapPoint(p, { shift: e.shiftKey }); }
+    else if (d.type === 'fogrect') { d.b = this._fogPt(p, e); if (dist(d.a0.x, d.a0.y, p.x, p.y) > this.grid().size * 0.25) d.dragged = true; }
+    else if (d.type === 'fogbrush') { if (dist(d.last.x, d.last.y, p.x, p.y) >= d.op.r * 0.3) { d.op.pts.push(p); d.last = p; } }
+    else if (d.type === 'fogcells') { this._fogCellsAt(p); }
     else if (d.type === 'note') { d.pts.push(p); }
     App.render.dirty();
   }
@@ -499,19 +544,29 @@ export class Input {
         App.state.markDirty();
       }
       this._draft = null;
-    } else if (d.type === 'fogbrush') {
-      this._draft = null; // soltou o botão: o pincel para (antes continuava pintando ao passar o mouse)
+    } else if (d.type === 'fogbrush' || d.type === 'fogcells') {
+      this._finishFogStroke(); // soltou o botão: a pincelada vira uma única operação
     } else if (d.type === 'fogrect') {
-      // segundo clique termina (tratado em _fogDown); mantém rascunho
+      if (d.dragged) this._finishFogRect(); // arrastou: termina; senão espera o segundo clique
     }
     App.render.dirty();
   }
-  _cancelDrafts() { this._draft = null; this._selRect = null; App.render.dirty(); }
+  _cancelDrafts() { this._draft = null; this._selRect = null; if (App.fog) App.fog.draftOp = null; App.render.dirty(); }
 
   // ================= teclado =================
   async _key(e) {
     if (e.target.matches?.('input, textarea, select')) return;
     const k = e.key.toLowerCase();
+    if (this.gridAlign && this.isGm()) { // alinhando a grade: setas deslocam, +/- mudam a célula, Enter/Esc concluem
+      const st = e.shiftKey ? 10 : 1;
+      if (k === 'enter' || k === 'escape') { this.endGridAlign(); e.preventDefault(); return; }
+      if (k === 'arrowleft') { this._gridNudge(-st, 0); e.preventDefault(); return; }
+      if (k === 'arrowright') { this._gridNudge(st, 0); e.preventDefault(); return; }
+      if (k === 'arrowup') { this._gridNudge(0, -st); e.preventDefault(); return; }
+      if (k === 'arrowdown') { this._gridNudge(0, st); e.preventDefault(); return; }
+      if (k === '+' || k === '=') { this._gridResize(1, st > 1 ? 5 : 1); e.preventDefault(); return; }
+      if (k === '-' || k === '_') { this._gridResize(-1, st > 1 ? 5 : 1); e.preventDefault(); return; }
+    }
     if (e.code === 'Space') { this._space = true; e.preventDefault(); return; }
     if (k === 'escape') {
       if (App.session?.viewAs) { App.session.setViewAs(null); return; }
@@ -555,7 +610,7 @@ export class Input {
       }
       return;
     }
-    if (k === 'enter' && this._draft?.type === 'wallpoly') { this._finishPoly(); return; }
+    if (k === 'enter' && (this._draft?.type === 'wallpoly' || this._draft?.type === 'fopoly')) { this._finishPoly(); return; }
   }
 
   // desenho dos rascunhos (chamado pelo render)
@@ -563,9 +618,10 @@ export class Input {
     const d = this._draft;
     const R = App.render;
     // lupa durante o arraste por toque (o dedo não cobre o ponto)
-    if (this._ptr && this._ptr.touch && d && ['wallpoly', 'wallrect', 'wallarc', 'fogrect', 'fogbrush', 'fopoly', 'tpl', 'ruler'].includes(d.type)) {
+    if (this._ptr && this._ptr.touch && d && ['wallpoly', 'wallrect', 'wallarc', 'fogrect', 'fogbrush', 'fogcells', 'fopoly', 'tpl', 'ruler'].includes(d.type)) {
       this._drawLoupe(ctx);
     }
+    if (this.tool === 'fog' && !d && this._ptr && !this._ptr.touch && this.isGm()) this._drawFogCursor(ctx);
     if (this._selRect) {
       const a = R.mapToScreen(this._selRect.a.x, this._selRect.a.y), b = R.mapToScreen(this._selRect.b.x, this._selRect.b.y);
       ctx.save(); ctx.strokeStyle = '#7cb3e9'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
@@ -631,6 +687,17 @@ export class Input {
       for (let i = 0; i < d.pts.length - 1; i++) line(d.pts[i], d.pts[i + 1], d.reveal ? '#2ecc71' : '#e74c3c', [5, 4]);
       line(d.pts[0], d.pts[d.pts.length - 1], d.reveal ? '#2ecc71' : '#e74c3c', [2, 5]);
     }
+  }
+  _drawFogCursor(ctx) { // prévia do que será pintado: círculo do pincel, células ou ponto de encaixe
+    const R = App.render, g = this.grid(), z = R.cam.zoom, pt = R.screenToMap(this._ptr.x, this._ptr.y);
+    const col = this.sub.fogReveal ? '#2ecc71' : '#e74c3c', shape = this.sub.fogShape;
+    ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col + '22'; ctx.lineWidth = 1.5;
+    if (shape === 'brush') { ctx.beginPath(); ctx.arc(this._ptr.x, this._ptr.y, this.sub.brushCells * g.size * z, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+    else if (shape === 'cells') {
+      const n = Math.max(1, Math.round(this.sub.brushCells)), c = cellOf(g, pt.x, pt.y), lo = -Math.floor((n - 1) / 2), r = cellRect(g, c.cx + lo, c.cy + lo), a = R.mapToScreen(r.x, r.y);
+      ctx.fillRect(a.x, a.y, n * g.size * z, n * g.size * z); ctx.strokeRect(a.x, a.y, n * g.size * z, n * g.size * z);
+    } else { const q = this._fogPt(pt, null), a = R.mapToScreen(q.x, q.y); ctx.beginPath(); ctx.moveTo(a.x - 8, a.y); ctx.lineTo(a.x + 8, a.y); ctx.moveTo(a.x, a.y - 8); ctx.lineTo(a.x, a.y + 8); ctx.stroke(); }
+    ctx.restore();
   }
   // lupa: amplia a região sob o dedo num círculo deslocado do toque
   _drawLoupe(ctx) {

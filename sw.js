@@ -1,5 +1,5 @@
 // sw.js — service worker: rede primeiro (atualizações chegam logo), cache como reserva offline
-const CACHE = 'vtt-v9';
+const CACHE = 'vtt-v10';
 const CORE = [
   './',
   './index.html',
@@ -8,7 +8,7 @@ const CORE = [
   './js/main.js', './js/util.js', './js/net.js', './js/state.js', './js/render.js',
   './js/input.js', './js/ui.js', './js/tokens.js', './js/resources.js', './js/initiative.js',
   './js/undo.js', './js/clock.js', './js/session.js', './js/templates.js', './js/handouts.js',
-  './js/walls.js', './js/fog.js', './js/dice.js', './js/audio.js', './js/spatial.js', './js/storage.js',
+  './js/walls.js', './js/fog.js', './js/dice.js', './js/audio.js', './js/spatial.js', './js/storage.js', './js/grid.js',
   './vendor/peerjs.min.js', './vendor/jszip.min.js',
   './icons/icon-192.png', './icons/icon-512.png',
   './icons/icon-64.png', './icons/maskable-512.png',

@@ -1,5 +1,6 @@
 // templates.js — gabaritos de área: círculo, cone e "cubo" (quadrado), em células
 import { App, uid, dist, clamp } from './util.js';
+import { cellOf, cellCenter as gridCellCenter, cellRect } from './grid.js';
 
 export class Templates {
   constructor() {
@@ -77,11 +78,11 @@ export class Templates {
   cells(t) {
     const grid = App.state.isHost ? App.state.scene().grid : App.state.view.grid;
     const g = grid.size;
-    const cellCenter = (cx, cy) => ({ x: grid.offX + (cx + 0.5) * g, y: grid.offY + (cy + 0.5) * g });
+    const cellCenter = (cx, cy) => gridCellCenter(grid, cx, cy);
     const out = [];
     const r = t.shape === 'circle' ? t.size * g : t.shape === 'square' ? t.size * g / 2 : t.size * g;
-    const minCx = Math.floor((t.x - r - grid.offX) / g), maxCx = Math.ceil((t.x + r - grid.offX) / g);
-    const minCy = Math.floor((t.y - r - grid.offY) / g), maxCy = Math.ceil((t.y + r - grid.offY) / g);
+    const c0 = cellOf(grid, t.x - r, t.y - r), c1 = cellOf(grid, t.x + r, t.y + r);
+    const minCx = c0.cx, maxCx = c1.cx, minCy = c0.cy, maxCy = c1.cy;
     for (let cy = minCy; cy <= maxCy; cy++) {
       for (let cx = minCx; cx <= maxCx; cx++) {
         const c = cellCenter(cx, cy);
@@ -132,7 +133,7 @@ export class Templates {
       }
       // células cobertas realçadas
       ctx.fillStyle = t.gm ? 'rgba(230,126,34,0.22)' : 'rgba(241,196,15,0.22)';
-      for (const c of this.cells(t)) ctx.fillRect(grid.offX + c.cx * g + 1, grid.offY + c.cy * g + 1, g - 2, g - 2);
+      for (const c of this.cells(t)) { const r = cellRect(grid, c.cx, c.cy); ctx.fillRect(r.x + 1, r.y + 1, g - 2, g - 2); }
       ctx.restore();
     }
   }
