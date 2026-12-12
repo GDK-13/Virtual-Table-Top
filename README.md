@@ -11,9 +11,11 @@ Mesa virtual (VTT) de uso pessoal, **100% estática**, feita para rodar no **Git
 - **Paredes, portas e janelas**: linha, poli-linha, retângulo e **arcos**; tipos parede/porta/porta secreta/janela/invisível; encaixe Livre/Grade/Grade+diagonais com ímã e trava de ângulo (15°/45°); **arrastar pontas** move todas as paredes ligadas (`Alt` solta só uma); bloqueio de movimento por **trajeto inteiro**; portas trancadas e aprovação opcional; visibilidade das paredes ao jogador configurável **por cena**.
 - **Névoa de guerra**: manual (pincel/retângulo/polígono), automática por visão (polígonos calculados por raios) e mista; escopo compartilhado ou individual; memória de exploração; modo **"Ver como…"** com painel "Comparar com o enviado".
 - **Dados**: parser completo (`d20`, `2d6+3`, `4d6kh3`, `4d6dl1`, `d%`, `d6!`, `2d20kh1`…), rótulos, macros por jogador, visibilidade pública/privada ao mestre/secreta/pessoal, histórico com exportação, destaque de 20/1 natural.
-- **Rádio do mestre**: arquivos locais com playlist/crossfade, captura de aba (Chrome/Edge), efeitos curtos, medidor de nível, Opus 96 ou 48 kbps por jogador.
+- **Rádio do mestre**: painel de áudio em cartões colapsáveis (Tocando agora com progresso, Músicas, Efeitos, Mixagem, Transmissão, Sons de token) — arquivos locais com playlist/crossfade, **volume por faixa (10–140%)**, **mixagem com mudo por canal e medidor VU por barramento**, captura de aba (Chrome/Edge), efeitos curtos em soundboard, medidor de nível, Opus 96 ou 48 kbps por jogador, arrastar-e-soltar arquivos no painel e **painel desacoplável em janela separada** (ver abaixo).
+- **Painel de áudio em janela separada**: o botão **“Janela separada”** no topo do painel de Áudio abre o painel completo numa janela/aba própria — ideal para segundo monitor. A janela é um controle remoto: o áudio continua tocando na janela da mesa, e tudo (tocar/pausar, faixas, efeitos, mixagem, transmissão, sons de token, adicionar arquivos por arraste) sincroniza nos dois sentidos em tempo real, com selo de conexão e aviso se a janela da mesa fechar. Jogadores também podem desacoplar o próprio painel (volume da rádio e sons de token).
 - **Sons de token espaciais**: até 4 por token + tipo "Fonte de som"; distância, abafamento por paredes (isolamento em dB + passa-baixa), contorno por portas abertas (até 2) e direção (pode seguir a rotação do token ouvinte, por cena); 3D (HRTF)/Estéreo/Mono; painel de audibilidade; o jogador só recebe o resultado (nunca a posição do emissor).
 - **Barras de recurso**: até 4 por jogador, cores (livre + 8 prontas), presets Vida/Mana/Sanidade, ajuste rápido (−5/−1/+1/+5 ou `-7`, `+3`, `=12`), visibilidade e ordem por barra, "permitir passar do máximo", ícone do jogador.
+- **Ficha de personagem (Ordem Paranormal)**: `ficha/index.html` é uma ficha standalone — funciona sozinha no navegador, com salvamento local, **Exportar/Importar JSON** e tema claro/escuro. No VTT ela se integra: o jogador tem o botão **“Minha ficha”** na barra inferior (a mesma ficha embutida num painel, com botão *Guia própria* para abrir standalone); mexeu em **PV/PD na ficha → as barras do jogador atualizam sozinhas para todos**; clicar no dado de uma **perícia rola atributo + perícia no chat de dados** da mesa; o painel abre em novo aparelho com a ficha guardada pelo mestre. O mestre vê e edita a ficha de cada jogador (**clique no jogador → Importar ficha… / Ver ficha…**) e pode **importar um JSON da ficha para um token** (menu do token → *Importar ficha…* cria as barras PV/PD no token). Acima de 64 KB o retrato (base64) não sincroniza — fica no navegador de quem preencheu.
 - **Sessão**: checklist "Testar conexão" (caminho VPN/internet, latência, mapa, áudio e sons recebidos), detecção de queda e reconexão automática, espectadores (até 4), reações rápidas, notas pessoais locais, relógio de sessão (entra no autosave) e intervalo com contagem regressiva e horário de volta, desfazer/refazer (50 passos por cena, inclui névoa, anotações e gabaritos fixados), travas de mapa/paredes/tokens.
 - **Persistência**: autosave em IndexedDB, backup automático a cada 30 min (opcional), exportar/importar campanha como `.vtt.zip` (JSON + imagens + sons).
 - **Radmin VPN** e **sinalização manual** (sala sem broker) como reserva.
@@ -34,7 +36,7 @@ O mestre abre `https://seu-usuario.github.io/vtt/#/host`, cria a sala e envia ao
 3. Aba **Tokens**: monte a biblioteca com pastas e arraste tokens para o mapa.
 4. Ferramenta **Parede** para desenhar paredes/portas (troque o tipo e o modo de desenho na barra que aparece abaixo da toolbar). Clique no ícone da porta para abrir/fechar. Arraste as pontas para ajustar; `Alt` arrasta só a parede clicada.
 5. Ferramenta **Névoa**: pincel/retângulo/polígono, revelar ou cobrir; escolha o modo e o escopo por cena.
-6. Aba **Áudio**: carregue músicas e efeitos, ligue **Transmitir**.
+6. Aba **Áudio**: carregue músicas e efeitos (botão *+* ou arrastando os arquivos para o painel), regule a mixagem e ligue a transmissão. Quer o painel em outro monitor? Clique em **“Janela separada”** no topo do painel.
 7. Aba **Conexão**: confira o checklist de cada jogador antes de começar; **Intervalo** e relógio ficam na barra inferior.
 
 **Jogador** (celular, tablet ou computador): abra o link, digite o nome, **Entrar na mesa** (isso também libera o áudio). Arraste seu token, role dados, use régua/gabaritos, reações e notas. Toque longo no vazio = ping; no token = menu.
@@ -67,6 +69,8 @@ Se o broker público do PeerJS cair: ao criar a sala, marque **"Sala sem broker"
 ```
 vtt/
 ├── index.html          # entrada (mestre e jogador, rota por hash)
+├── audio.html          # painel de áudio em janela separada (pop-out)
+├── ficha/index.html     # ficha de personagem Ordem Paranormal (standalone + embutida no VTT)
 ├── manifest.webmanifest
 ├── sw.js               # service worker (abrir offline)
 ├── icons/              # ícones do PWA
@@ -76,7 +80,10 @@ vtt/
 │   ├── tokens.js · resources.js · initiative.js · undo.js · clock.js
 │   ├── session.js · templates.js · handouts.js · walls.js · fog.js
 │   ├── dice.js · audio.js · spatial.js · storage.js
-│   └── util.js         # helpers compartilhados (acréscimo à spec)
+│   ├── rbus.js · audiobridge.js · audio-remote.js · audio-pop.js  # ponte do painel desacoplado
+│   ├── ficha.js       # painel da ficha embutida + sincronização (sheet.sync/sheet.get)
+│   ├── icons.js       # ~89 ícones SVG (DOM e canvas)
+│   └── util.js        # helpers compartilhados (acréscimo à spec)
 ├── vendor/             # peerjs.min.js, jszip.min.js (copiados, sem CDN)
 └── README.md
 ```
@@ -85,19 +92,23 @@ vtt/
 
 - O mapa completo chega ao navegador do jogador (a névoa só esconde visualmente); aceito para mesa entre amigos — não abra o DevTools se não quiser spoilers.
 - A banda de upload do mestre limita a mesa: áudio 96 kbps/jogador (≈0,6 Mbps com 6), imagens com pré-carga de baixa prioridade e variante reduzida (≤2048px) para celulares.
-- Se o mestre fechar a aba, a sessão cai; ao reabrir a mesma sala, os jogadores reconectam sozinhos.
+- Se o mestre fechar a aba, a sessão cai; ao reabrir a mesma sala, os jogadores reconectam sozinhos. (O painel de áudio em janela separada avisa quando a janela da mesa fecha; reabra a mesa e clique em “Janela separada” de novo — a mesma janela do painel é reaproveitada.)
 - Dados de sites podem ser apagados pelo navegador após dias sem uso (Safari/iOS): exporte o `.vtt.zip` com frequência — o botão fica no menu do mestre e há lembrete ao zerar o relógio.
 - A validação do modo Radmin (injeção de candidato ICE) deve ser testada com 2 PCs na mesma rede antes de depender dela na sessão.
 
 ## Testes
 
-`node tests/run.mjs` roda testes rápidos (dados e som espacial) sem navegador.
+`node tests/run.mjs` roda testes rápidos (dados, som espacial e ponte do painel desacoplado) sem navegador.
 
 `node tests/sim/run.mjs` roda a simulação host + jogadores + espectador (workers com rede falsa e Web Audio simulado; `LAT=120` muda a latência).
+
+`node tests/browser/audio-pop.mjs` abre o painel em janela real, toca/mixa por ela e testa a desconexão (requer `npm i puppeteer-core @sparticuz/chromium`).
+
+`node tests/browser/ficha-sync.mjs` abre a ficha embutida num navegador real: o jogador edita PV e as barras aparecem no mestre, a perícia rola no chat de dados, o mestre vê/edita a ficha do jogador e o navegador vazio puxa a ficha guardada (mesmas dependências).
 
 ## Grade, alinhamento e névoa (revisão)
 
 - **Grade** (`js/grid.js`): uma só regra de encaixe para tokens, paredes, régua, gabaritos e névoa. Token de tamanho ímpar encaixa no *centro* da célula; par, no *vértice*; menor que 1, em meia célula (Alt desliga).
 - **Alinhar grade ao mapa**: Painel de grade → "Alinhar no mapa" (arraste o mapa; Alt+roda ou +/− muda a célula; setas ajustam 1 px, Shift 10; Enter conclui) ou "Detectar automaticamente" (procura a repetição das linhas no mapa e entra no ajuste fino).
 - **Névoa**: bordas suaves; memória do explorado em penumbra; *visão com luz plena + penumbra* (campo "Penumbra" do token); "cobrir" apaga o que foi revelado; uma pincelada é uma operação só; pincel, células inteiras, retângulo (arrastar ou 2 cliques) e polígono (clique no 1º vértice, Enter ou duplo clique fecha); encaixe na grade opcional.
-- **Interface**: dock de ferramentas flutuante à esquerda, barra de opções no topo, painel lateral recolhível em trilho de ícones (lembra o estado) e barra inferior; no celular o painel vira gaveta inferior.
+- **Interface**: dock de ferramentas flutuante à esquerda, barra de opções no topo, painel lateral recolhível em trilho de ícones (lembra o estado) e barra inferior; no celular o painel vira gaveta inferior. **Toda a interface usa ícones vetoriais SVG de traço fino** (`js/icons.js`, ~88 ícones estilo Lucide) — ferramentas, abas, botões de lista, menus de contexto, toasts e reações; no canvas, selos de condição, cadeado, portas e fonte de som também são desenhados como ícones vetoriais (campanhas antigas com emoji continuam funcionando).

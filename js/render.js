@@ -2,6 +2,7 @@
 // gabaritos, anotações do mestre e sobreposições (régua, ping, seleção)
 import { App, clamp, dist } from './util.js';
 import { gridLines } from './grid.js';
+import { drawIcon } from './icons.js';
 
 export class Render {
   constructor() {
@@ -250,9 +251,7 @@ export class Render {
       ctx.fillStyle = t.type === 'source' ? 'rgba(52,152,219,0.35)' : '#3d4468';
       ctx.fill();
       if (t.type === 'source') {
-        ctx.fillStyle = '#7cb3e9'; ctx.font = `${r * 0.9}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('♪', 0, 1);
-        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        drawIcon(ctx, 'music', 0, 0, Math.max(16, r * 1.15), { color: '#7cb3e9', stroke: 2.2 });
       }
     }
     // borda: cor do dono
@@ -287,8 +286,7 @@ export class Render {
     }
     // travado
     if (gmView && t.locked) {
-      ctx.fillStyle = '#f1c40f'; ctx.font = `${Math.max(10, r * 0.55)}px system-ui`;
-      ctx.fillText('🔒', r * 0.35, -r * 0.35);
+      drawIcon(ctx, 'lock', r * 0.45, -r * 0.45, Math.max(14, r * 0.95), { color: '#f1c40f', stroke: 2.3, badge: 'rgba(14,18,32,.88)' });
     }
     // oculto (só mestre)
     if (gmView && t.visibility === 'hidden') {
@@ -324,12 +322,18 @@ export class Render {
     const conds = t.conditions || [];
     if (conds.length) {
       const step = Math.PI * 2 / conds.length;
+      const badge = Math.max(15, size * 0.24);
+      // o nome fica em cima do token: os selos começam deslocados para não cobrirem o texto
+      const a0 = (t.nameVisible !== false && t.type !== 'source') ? -Math.PI / 2 + 0.9 : -Math.PI / 2;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       conds.forEach((c, i) => {
-        const a = -Math.PI / 2 + i * step;
-        const cx = Math.cos(a) * (r + 10), cy = Math.sin(a) * (r + 10);
-        ctx.font = `${Math.max(12, size * 0.2)}px system-ui`;
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(c.icon, cx, cy);
+        const a = a0 + i * step;
+        const cx = Math.cos(a) * (r + 13), cy = Math.sin(a) * (r + 13);
+        if (!drawIcon(ctx, c.icon, cx, cy, badge, { color: '#fff', stroke: 2.1, badge: 'rgba(14,18,32,.86)' })) {
+          // campanha antiga: ícone em emoji → continua desenhando como texto
+          ctx.font = `${Math.max(12, size * 0.2)}px system-ui`;
+          ctx.fillText(c.icon, cx, cy);
+        }
       });
       ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     }
@@ -354,14 +358,13 @@ export class Render {
         const mid = segsMid(segs);
         if (mid) {
           ctx.save();
-          ctx.font = `${Math.max(12, grid.size * 0.3)}px system-ui`;
-          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          const icon = w.state === 'open' ? '🚪' : w.state === 'locked' ? '🔒' : '🚪';
-          ctx.globalAlpha = w.state === 'open' ? 0.55 : 1;
-          ctx.fillText(icon, mid.x, mid.y - grid.size * 0.1);
+          const name = w.state === 'open' ? 'dooropen' : w.state === 'locked' ? 'lock' : 'doorclosed';
+          const s = Math.max(13, grid.size * 0.34);
+          drawIcon(ctx, name, mid.x, mid.y - grid.size * 0.08, s, { color: '#cdd6f4', stroke: 2.1, alpha: w.state === 'open' ? 0.55 : 1, badge: 'rgba(14,18,32,.8)' });
           if (isGmFull && w.state !== 'open') {
             ctx.font = `${Math.max(9, grid.size * 0.14)}px system-ui`;
             ctx.fillStyle = w.state === 'locked' ? '#e74c3c' : '#95a5a6';
+            ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
             ctx.fillText(w.state === 'locked' ? 'trancada' : '', mid.x, mid.y + grid.size * 0.28);
           }
           ctx.restore();

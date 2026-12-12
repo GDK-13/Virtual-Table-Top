@@ -1,11 +1,13 @@
 import { detectGrid, normOff as gridNormOff } from './grid.js';
 // ui.js — interface: lobby, tela de entrada, barras, painéis, menus e diálogos
-import { App, el, escapeHtml, clamp, COLORS8, uid, deepClone } from './util.js';
+import { App, el, escapeHtml, clamp, COLORS8, uid, deepClone, formatClock } from './util.js';
 import { CONDITIONS } from './tokens.js';
 import { WALL_KINDS, ISO_LEVELS } from './walls.js';
 import { BAR_PRESETS } from './resources.js';
+import { svgIcon } from './icons.js';
 
 const $ = (sel) => document.querySelector(sel);
+const auIcon = svgIcon; // o painel de áudio usa a mesma biblioteca de ícones
 
 export class UI {
   constructor() {
@@ -18,7 +20,7 @@ export class UI {
   toast(msg, type = 'info', ms = 2600) {
     let host = document.getElementById('toasts');
     if (!host) { host = el('div', { id: 'toasts' }); (this.root || document.body).appendChild(host); }
-    const t = el('div', { class: `toast ${type}` }, msg);
+    const t = el('div', { class: `toast ${type}` }, svgIcon({ info: 'infocircle', ok: 'checkcircle', warn: 'alert', err: 'xcircle' }[type] || 'infocircle', 16), el('span', { class: 'toast-txt' }, msg));
     host.appendChild(t);
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 350); }, ms);
   }
@@ -54,7 +56,7 @@ export class UI {
   modal(title, bodyEl, actions = []) {
     const ov = el('div', { class: 'overlay' },
       el('div', { class: 'modal lg' },
-        el('div', { class: 'row spread' }, el('h3', {}, title), el('button', { class: 'btn small', onclick: () => ov.remove() }, '×')),
+        el('div', { class: 'row spread' }, el('h3', {}, title), el('button', { class: 'ibtn mclose', title: 'Fechar', 'aria-label': 'Fechar', onclick: () => ov.remove() }, svgIcon('cross', 16))),
         bodyEl,
         actions.length ? el('div', { class: 'row end', style: { marginTop: '10px' } }, ...actions) : null));
     ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
@@ -205,20 +207,20 @@ export class UI {
     this._setTool = setTool;
 
     bar.append(
-      btn('undo', '↶', 'Desfazer (Ctrl+Z)', () => App.undo.undo()),
-      btn('redo', '↷', 'Refazer (Ctrl+Shift+Z)', () => App.undo.redo()),
+      btn('undo', svgIcon('undo'), 'Desfazer (Ctrl+Z)', () => App.undo.undo()),
+      btn('redo', svgIcon('redo'), 'Refazer (Ctrl+Shift+Z)', () => App.undo.redo()),
       el('span', { class: 'tsep' }),
-      btn('select', '⬚', 'Selecionar / mover (arrasta tokens, clica portas)', () => setTool('select'), 'active'),
-      btn('pan', '✥', 'Mover mapa (ou botão do meio / espaço + arrastar)', () => setTool('pan')),
-      btn('ruler', '📏', 'Régua (G alterna vértice/centro)', () => setTool('ruler')),
-      btn('tpl', '◎', 'Gabaritos de área', () => setTool('tpl-circle')),
-      btn('wall', '⌐', 'Paredes, portas, janelas e arcos', () => setTool('wall')),
-      btn('fog', '🌫', 'Pincel de névoa', () => setTool('fog')),
-      btn('note', '✎', 'Anotações do mestre', () => setTool('note')),
-      btn('token', '◉', 'Novo token (cria no centro da tela)', () => this.tokenDialog(null, App.render.screenToMap(innerWidth / 2, innerHeight / 2))),
+      btn('select', svgIcon('select'), 'Selecionar / mover (arrasta tokens, clica portas)', () => setTool('select'), 'active'),
+      btn('pan', svgIcon('pan'), 'Mover mapa (ou botão do meio / espaço + arrastar)', () => setTool('pan')),
+      btn('ruler', svgIcon('ruler'), 'Régua (G alterna vértice/centro)', () => setTool('ruler')),
+      btn('tpl', svgIcon('shapes'), 'Gabaritos de área', () => setTool('tpl-circle')),
+      btn('wall', svgIcon('wall'), 'Paredes, portas, janelas e arcos', () => setTool('wall')),
+      btn('fog', svgIcon('fog'), 'Pincel de névoa', () => setTool('fog')),
+      btn('note', svgIcon('pencil'), 'Anotações do mestre', () => setTool('note')),
+      btn('token', svgIcon('token'), 'Novo token (cria no centro da tela)', () => this.tokenDialog(null, App.render.screenToMap(innerWidth / 2, innerHeight / 2))),
       el('span', { class: 'tsep' }),
-      btn('lock', '🔒', 'Travar/destravar seleção (L)', () => { App.tokens.selectedTokens().forEach(t => App.undo.toggleLockToken(t.id)); }),
-      btn('viewas', '👁', 'Ver como… (V)', () => this.cycleViewAs()),
+      btn('lock', svgIcon('lock'), 'Travar/destravar seleção (L)', () => { App.tokens.selectedTokens().forEach(t => App.undo.toggleLockToken(t.id)); }),
+      btn('viewas', svgIcon('eye'), 'Ver como… (V)', () => this.cycleViewAs()),
     );
     const sub = el('div', { id: 'subtools', class: 'subtools hidden' });
     this.root.appendChild(bar);
@@ -252,7 +254,7 @@ export class UI {
         chip('Desenho', [['line', 'Linha'], ['poly', 'Poli-linha'], ['rect', 'Retângulo'], ['arc', 'Arco']], App.input.sub.wallMode, (v) => App.input.sub.wallMode = v),
         chip('Encaixe', [['free', 'Livre'], ['grid', 'Grade'], ['griddiag', 'Grade+diag']], App.walls.snapMode, (v) => App.walls.snapMode = v),
         chip('Ângulo', [['0', 'Livre'], ['15', '15°'], ['45', '45°']], String(App.walls.angleLock), (v) => App.walls.angleLock = +v),
-        chip('Ímã', [['on', 'Ímã ✔'], ['off', 'Ímã ✖']], App.walls.magnet ? 'on' : 'off', (v) => App.walls.magnet = v === 'on'),
+        chip('Ímã', [['on', [svgIcon('check', 12), 'Ímã']], ['off', [svgIcon('cross', 12), 'Ímã']]], App.walls.magnet ? 'on' : 'off', (v) => App.walls.magnet = v === 'on'),
         el('p', { class: 'hint' }, 'Clique para pontos; Esc cancela; Enter/duplo clique fecha a poli-linha. Shift alterna o encaixe.'),
       );
     } else if (t === 'fog') {
@@ -296,13 +298,13 @@ export class UI {
   buildSidePanel() {
     const isGm = App.state.isHost;
     const tabs = isGm
-      ? [['scenes', '🗺', 'Cenas'], ['tokens', '◉', 'Tokens'], ['handouts', '📜', 'Handouts'], ['audio', '🎵', 'Áudio'], ['dice', '🎲', 'Dados'], ['tpl', '◎', 'Gabaritos'], ['conn', '📶', 'Conexão']]
-      : [['dice', '🎲', 'Dados'], ['tpl', '◎', 'Gabaritos'], ['audio', '🎵', 'Áudio'], ['notes', '📝', 'Notas']];
+      ? [['scenes', 'map', 'Cenas'], ['tokens', 'circledot', 'Tokens'], ['handouts', 'image', 'Handouts'], ['audio', 'music', 'Áudio'], ['dice', 'dice', 'Dados'], ['tpl', 'shapes', 'Gabaritos'], ['conn', 'wifi', 'Conexão']]
+      : [['dice', 'dice', 'Dados'], ['tpl', 'shapes', 'Gabaritos'], ['audio', 'music', 'Áudio'], ['notes', 'book', 'Notas']];
     let saved = null, savedTab = null;
     try { saved = localStorage.getItem('vtt-panel'); savedTab = localStorage.getItem('vtt-panel-tab'); } catch (e) {}
     const first = tabs.find(t => t[0] === savedTab) || tabs[0];
     const body = el('div', { class: 'sp-body tab-' + first[0] },
-      el('div', { class: 'sp-title', id: 'sp-title' }, first[2]),
+      el('div', { class: 'sp-title', id: 'sp-title' }, svgIcon(first[1], 16), first[2]),
       el('div', { class: 'tabpane', id: 'pane-scenes' }),
       el('div', { class: 'tabpane', id: 'pane-tokens' }),
       el('div', { class: 'tabpane', id: 'pane-handouts' }),
@@ -316,19 +318,22 @@ export class UI {
     const setCollapsed = (c) => { panel.classList.toggle('collapsed', c); try { localStorage.setItem('vtt-panel', c ? 'closed' : 'open'); } catch (e) {} };
     const select = (id, label) => {
       rail.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === id));
-      body.className = `sp-body tab-${id}`; body.querySelector('#sp-title').textContent = label;
+      body.className = `sp-body tab-${id}`;
+      const ttl = body.querySelector('#sp-title');
+      ttl.innerHTML = '';
+      ttl.append(svgIcon((tabs.find(x => x[0] === id) || ['', 'circledot'])[1], 16), label);
       try { localStorage.setItem('vtt-panel-tab', id); } catch (e) {}
       this._onTab(id);
     };
     const rail = el('div', { class: 'sp-head' },
-      el('button', { class: 'sp-toggle', title: 'Recolher / expandir o painel', 'data-tip': 'Painel', onclick: () => setCollapsed(!panel.classList.contains('collapsed')) }, '☰'),
+      el('button', { class: 'sp-toggle', title: 'Recolher / expandir o painel', 'data-tip': 'Painel', onclick: () => setCollapsed(!panel.classList.contains('collapsed')) }, svgIcon('panel', 18)),
       ...tabs.map(([id, icon, label]) => el('button', {
         class: `tab ${id === first[0] ? 'on' : ''}`, 'data-tab': id, title: label, 'data-tip': label,
         onclick: () => { // clicar numa aba recolhida abre; clicar na aba ativa de um painel aberto recolhe
           if (panel.classList.contains('collapsed')) { setCollapsed(false); select(id, label); }
           else if (body.classList.contains('tab-' + id)) setCollapsed(true);
           else select(id, label);
-        } }, icon)));
+        } }, svgIcon(icon, 19))));
     panel.append(body, rail);
     this.root.appendChild(panel);
     this._onTab(first[0]);
@@ -354,11 +359,12 @@ export class UI {
       const row = el('div', { class: `scene-row ${sc.id === camp.activeSceneId ? 'active' : ''}`, draggable: true, 'data-id': sc.id },
         el('button', { class: 'sc-name', title: sc.name, onclick: () => { camp.activeSceneId = sc.id; App.state.markDirty(); App.fog.resetMasks(); App.state.hostActivateScene(sc.id); this.refreshScenes(); } }, (i + 1) + '. ' + sc.name),
         el('span', { class: 'sc-flags' },
-          sc.mapAsset ? '🗺' : '', sc.walls.length ? `⌐${sc.walls.length}` : ''),
-        el('button', { class: 'ibtn', title: 'Preparar (pré-carregar para os jogadores)', onclick: () => { App.state.hostPrepareScene(sc.id); this.toast(`Cena "${sc.name}" sendo enviada em segundo plano.`, 'ok'); } }, '⤓'),
-        el('button', { class: 'ibtn', title: 'Renomear', onclick: async () => { const n = await this.promptText('Renomear cena', sc.name); if (n) { sc.name = n; App.state.markDirty(); this.refreshScenes(); } } }, '✎'),
-        el('button', { class: 'ibtn', title: 'Duplicar', onclick: () => { const c = structuredClone(sc); c.id = 'scene-' + Date.now().toString(36); c.name = sc.name + ' (cópia)'; camp.scenes.push(c); App.state.markDirty(); this.refreshScenes(); } }, '⧉'),
-        el('button', { class: 'ibtn warn', title: 'Excluir', onclick: async () => { if (camp.scenes.length <= 1) { this.toast('Precisa de ao menos uma cena.', 'warn'); return; } if (await this.confirm(`Excluir a cena "${sc.name}"?`)) { camp.scenes = camp.scenes.filter(s => s.id !== sc.id); if (camp.activeSceneId === sc.id) App.state.hostActivateScene(camp.scenes[0].id); App.state.markDirty(); this.refreshScenes(); } } }, '🗑'),
+          sc.mapAsset ? svgIcon('map', 13) : null,
+          sc.walls.length ? el('span', { class: 'sc-flag', title: `${sc.walls.length} segmentos de parede` }, svgIcon('wall', 13), String(sc.walls.length)) : null),
+        el('button', { class: 'ibtn', title: 'Preparar (pré-carregar para os jogadores)', onclick: () => { App.state.hostPrepareScene(sc.id); this.toast(`Cena "${sc.name}" sendo enviada em segundo plano.`, 'ok'); } }, svgIcon('clouddownload', 16)),
+        el('button', { class: 'ibtn', title: 'Renomear', onclick: async () => { const n = await this.promptText('Renomear cena', sc.name); if (n) { sc.name = n; App.state.markDirty(); this.refreshScenes(); } } }, svgIcon('pencil', 15)),
+        el('button', { class: 'ibtn', title: 'Duplicar', onclick: () => { const c = structuredClone(sc); c.id = 'scene-' + Date.now().toString(36); c.name = sc.name + ' (cópia)'; camp.scenes.push(c); App.state.markDirty(); this.refreshScenes(); } }, svgIcon('copy', 15)),
+        el('button', { class: 'ibtn warn', title: 'Excluir', onclick: async () => { if (camp.scenes.length <= 1) { this.toast('Precisa de ao menos uma cena.', 'warn'); return; } if (await this.confirm(`Excluir a cena "${sc.name}"?`)) { camp.scenes = camp.scenes.filter(s => s.id !== sc.id); if (camp.activeSceneId === sc.id) App.state.hostActivateScene(camp.scenes[0].id); App.state.markDirty(); this.refreshScenes(); } } }, svgIcon('trash', 15)),
       );
       row.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', 'scene:' + sc.id));
       row.addEventListener('dragover', (e) => e.preventDefault());
@@ -376,9 +382,9 @@ export class UI {
     const sc = App.state.scene();
     pane.append(
       el('div', { class: 'row' },
-        el('button', { class: 'btn', onclick: async () => { const n = await this.promptText('Nome da nova cena', 'Nova cena'); if (n) { const s = (await import('./state.js')).newScene(n); camp.scenes.push(s); App.state.markDirty(); this.refreshScenes(); } } }, '+ Cena'),
-        el('button', { class: 'btn', onclick: () => this.mapDialog() }, 'Mapa…'),
-        el('button', { class: 'btn', onclick: () => this.gridDialog() }, 'Grade…'),
+        el('button', { class: 'btn', onclick: async () => { const n = await this.promptText('Nome da nova cena', 'Nova cena'); if (n) { const s = (await import('./state.js')).newScene(n); camp.scenes.push(s); App.state.markDirty(); this.refreshScenes(); } } }, svgIcon('plus', 14), ' Cena'),
+        el('button', { class: 'btn', onclick: () => this.mapDialog() }, svgIcon('image', 14), ' Mapa…'),
+        el('button', { class: 'btn', onclick: () => this.gridDialog() }, svgIcon('settings', 14), ' Grade…'),
       ),
       list,
       el('h4', {}, 'Marcadores de câmera'),
@@ -393,9 +399,9 @@ export class UI {
     sc.markers.forEach((m, i) => {
       mk.appendChild(el('div', { class: 'row marker' },
         el('span', { class: 'grow' }, `${i < 9 ? 'Alt+' + (i + 1) + '  ' : ''}${m.name}`),
-        el('button', { class: 'ibtn', title: 'Ir', onclick: () => App.render.panTo(m.x, m.y, m.zoom) }, '➤'),
-        el('button', { class: 'ibtn', title: 'Puxar todos', onclick: () => App.state.broadcast({ k: 'camera.pull', x: m.x, y: m.y, zoom: m.zoom }) }, '⇥'),
-        el('button', { class: 'ibtn warn', onclick: () => { sc.markers = sc.markers.filter(x => x.id !== m.id); App.state.markDirty(); this.refreshScenes(); } }, '🗑'),
+        el('button', { class: 'ibtn', title: 'Ir', onclick: () => App.render.panTo(m.x, m.y, m.zoom) }, svgIcon('arrowright', 15)),
+        el('button', { class: 'ibtn', title: 'Puxar todos', onclick: () => App.state.broadcast({ k: 'camera.pull', x: m.x, y: m.y, zoom: m.zoom }) }, svgIcon('users', 15)),
+        el('button', { class: 'ibtn warn', onclick: () => { sc.markers = sc.markers.filter(x => x.id !== m.id); App.state.markDirty(); this.refreshScenes(); } }, svgIcon('trash', 14)),
       ));
     });
   }
@@ -527,11 +533,11 @@ export class UI {
     pane.append(
       el('div', { class: 'row' }, search, folderSel),
       el('div', { class: 'row' },
-        el('button', { class: 'btn small', onclick: async () => { const n = await this.promptText('Nome da pasta', 'Monstros'); if (n) { App.tokens.libAddFolder(n); this.refreshTokensLib(); } } }, '+ Pasta'),
-        el('button', { class: 'btn small', onclick: async () => { const f = folderSel.value; if (f) { const fo = lib.folders.find(x => x.id === f); if (await this.confirm(`Excluir a pasta "${fo.name}"?`)) { App.tokens.libDeleteFolder(f); this.refreshTokensLib(); } } } }, 'Excluir pasta'),
+        el('button', { class: 'btn small', onclick: async () => { const n = await this.promptText('Nome da pasta', 'Monstros'); if (n) { App.tokens.libAddFolder(n); this.refreshTokensLib(); } } }, svgIcon('plus', 13), ' Pasta'),
+        el('button', { class: 'btn small', onclick: async () => { const f = folderSel.value; if (f) { const fo = lib.folders.find(x => x.id === f); if (await this.confirm(`Excluir a pasta "${fo.name}"?`)) { App.tokens.libDeleteFolder(f); this.refreshTokensLib(); } } } }, svgIcon('trash', 13), ' Excluir pasta'),
       ),
       el('div', { class: 'row' },
-        el('button', { class: 'btn small', onclick: () => this.tokenDialog(null) }, '+ Token na biblioteca'),
+        el('button', { class: 'btn small', onclick: () => this.tokenDialog(null) }, svgIcon('token', 14), ' Token na biblioteca'),
       ),
       el('p', { class: 'hint' }, 'Arraste um card para o mapa (cópia com numeração automática) ou entre pastas aqui.'),
       grid,
@@ -592,8 +598,8 @@ export class UI {
     const drawConds = () => {
       condRow.innerHTML = '';
       for (const c of CONDITIONS) {
-        const on = (t.conditions || []).some(x => x.icon === c.icon);
-        condRow.appendChild(el('button', { class: `chip ${on ? 'on' : ''}`, onclick: () => { t.conditions = t.conditions || []; on ? t.conditions = t.conditions.filter(x => x.icon !== c.icon) : t.conditions.push({ ...c }); drawConds(); } }, `${c.icon} ${c.label}`));
+        const on = (t.conditions || []).some(x => x.label === c.label); // por rótulo: compatível com dados antigos (emoji)
+        condRow.appendChild(el('button', { class: `chip ${on ? 'on' : ''}`, title: c.label, onclick: () => { t.conditions = t.conditions || []; on ? t.conditions = t.conditions.filter(x => x.label !== c.label) : t.conditions.push({ icon: c.icon, label: c.label }); drawConds(); } }, svgIcon(c.icon, 13), c.label));
       }
     };
     drawConds();
@@ -618,10 +624,10 @@ export class UI {
         cut.addEventListener('change', () => a.cutWalls = cut.checked);
         auraList.appendChild(el('div', { class: 'row wrap' },
           el('span', { class: 'hint' }, `Aura ${i + 1}`), r, col, op, view,
-          el('label', { class: 'chk', title: 'Cortar por paredes' }, cut, ' ⌐'),
-          el('button', { class: 'ibtn warn', onclick: () => { t.auras = t.auras.filter(x => x !== a); drawAuras(); } }, '🗑')));
+          el('label', { class: 'chk', title: 'Cortar por paredes' }, cut, svgIcon('wall', 12)),
+          el('button', { class: 'ibtn warn', onclick: () => { t.auras = t.auras.filter(x => x !== a); drawAuras(); } }, svgIcon('trash', 14))));
       });
-      if (t.auras.length < 2) auraList.appendChild(el('button', { class: 'btn small', onclick: () => { t.auras.push({ radius: 2, color: '#f1c40f', opacity: 0.25, view: 'all', cutWalls: false }); drawAuras(); } }, '+ Aura'));
+      if (t.auras.length < 2) auraList.appendChild(el('button', { class: 'btn small', onclick: () => { t.auras.push({ radius: 2, color: '#f1c40f', opacity: 0.25, view: 'all', cutWalls: false }); drawAuras(); } }, svgIcon('plus', 13), ' Aura'));
     };
     drawAuras();
     // sons
@@ -657,12 +663,12 @@ export class UI {
         walls.addEventListener('change', () => s.throughWalls = walls.checked);
         sndList.appendChild(el('div', { class: 'col' },
           el('div', { class: 'row wrap' }, el('span', { class: 'hint' }, `Som ${i + 1}`), nm, f,
-            el('button', { class: 'ibtn warn', onclick: () => { t.sounds = t.sounds.filter(x => x !== s); drawSounds(); } }, '🗑')),
+            el('button', { class: 'ibtn warn', onclick: () => { t.sounds = t.sounds.filter(x => x !== s); drawSounds(); } }, svgIcon('trash', 14))),
           el('div', { class: 'row wrap' },
             el('label', { class: 'chk' }, vol, ' vol%'), el('label', { class: 'chk' }, range, ' alc'),
             el('label', { class: 'chk' }, loop, ' loop'), el('label', { class: 'chk' }, spatial, ' espacial'), el('label', { class: 'chk' }, walls, ' atravessa paredes'))));
       });
-      if (t.sounds.length < 4) sndList.appendChild(el('button', { class: 'btn small', onclick: () => { t.sounds.push({ name: '', hash: null, volume: 1, range: 12, loop: false, spatial: true, throughWalls: false }); drawSounds(); } }, '+ Som'));
+      if (t.sounds.length < 4) sndList.appendChild(el('button', { class: 'btn small', onclick: () => { t.sounds.push({ name: '', hash: null, volume: 1, range: 12, loop: false, spatial: true, throughWalls: false }); drawSounds(); } }, svgIcon('plus', 13), ' Som'));
     };
     drawSounds();
 
@@ -684,10 +690,10 @@ export class UI {
         over.addEventListener('change', () => { b.allowOver = over.checked; });
         tbarList.appendChild(el('div', { class: 'row wrap bar-edit' },
           nm, col, cur, el('span', {}, '/'), mx,
-          el('label', { class: 'chk', title: 'Permitir passar do máximo' }, over, ' +'),
-          el('button', { class: 'ibtn warn', onclick: () => { t.bars = t.bars.filter(x => x !== b); drawTBars(); } }, '🗑')));
+          el('label', { class: 'chk', title: 'Permitir passar do máximo' }, over, svgIcon('plus', 12)),
+          el('button', { class: 'ibtn warn', onclick: () => { t.bars = t.bars.filter(x => x !== b); drawTBars(); } }, svgIcon('trash', 14))));
       });
-      tbarList.appendChild(el('button', { class: 'btn small', onclick: () => { t.bars.push({ id: uid('bar'), title: 'HP', color: '#e74c3c', current: 10, max: 10, allowOver: false }); drawTBars(); } }, '+ Barra (visível só para o mestre)'));
+      tbarList.appendChild(el('button', { class: 'btn small', onclick: () => { t.bars.push({ id: uid('bar'), title: 'HP', color: '#e74c3c', current: 10, max: 10, allowOver: false }); drawTBars(); } }, svgIcon('plus', 13), ' Barra (visível só para o mestre)'));
     };
     drawTBars();
 
@@ -744,7 +750,7 @@ export class UI {
   ctx(x, y, items) {
     this.closeMenus();
     const m = el('div', { class: 'ctx-menu' },
-      items.filter(Boolean).map(([label, cb, cls]) => el('button', { class: `ctx-item ${cls || ''}`, onclick: () => { this.closeMenus(); cb(); } }, label)));
+      items.filter(Boolean).map(([label, cb, cls, icon]) => el('button', { class: `ctx-item ${cls || ''}`, onclick: () => { this.closeMenus(); cb(); } }, icon ? svgIcon(icon, 16) : null, label)));
     document.body.appendChild(m);
     const r = m.getBoundingClientRect();
     m.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
@@ -755,48 +761,50 @@ export class UI {
     const isGm = App.state.isHost;
     if (isGm) {
       this.ctx(x, y, [
-        ['Editar', () => this.tokenDialog(tok)],
-        ['Duplicar', () => App.tokens.duplicate([tok])],
-        [tok.visibility === 'hidden' ? 'Mostrar' : 'Ocultar', () => { tok.visibility = tok.visibility === 'hidden' ? 'visible' : 'hidden'; App.state.hostUpdateTokens([tok]); }],
-        [tok.locked ? 'Destravar' : 'Travar', () => App.undo.toggleLockToken(tok.id)],
-        ['Adicionar condição…', () => this.condMenu(tok)],
-        ['Auras…', () => this.tokenDialog(tok)],
-        ['Sons…', () => this.tokenDialog(tok)],
-        ['Na iniciativa', () => { App.initiative.gmAdd([tok.id]); this.toast('Adicionado à iniciativa.', 'ok'); }],
-        ['Excluir', async () => { if (await this.confirm(`Excluir ${tok.name}?`)) { App.undo.push({ label: 'excluir', undo: () => { App.state.scene().tokens.push(tok); App.state.broadcastToken(tok); }, redo: () => App.state.hostDeleteTokens([tok.id]) }); App.state.hostDeleteTokens([tok.id]); } }, 'warn'],
+        ['Editar', () => this.tokenDialog(tok), null, 'pencil'],
+        ['Duplicar', () => App.tokens.duplicate([tok]), null, 'copy'],
+        [tok.visibility === 'hidden' ? 'Mostrar' : 'Ocultar', () => { tok.visibility = tok.visibility === 'hidden' ? 'visible' : 'hidden'; App.state.hostUpdateTokens([tok]); }, null, tok.visibility === 'hidden' ? 'eye' : 'eyeoff'],
+        [tok.locked ? 'Destravar' : 'Travar', () => App.undo.toggleLockToken(tok.id), null, tok.locked ? 'unlock' : 'lock'],
+        ['Adicionar condição…', () => this.condMenu(tok), null, 'sparkles'],
+        ['Auras…', () => this.tokenDialog(tok), null, 'sun'],
+        ['Sons…', () => this.tokenDialog(tok), null, 'vol'],
+        ['Na iniciativa', () => { App.initiative.gmAdd([tok.id]); this.toast('Adicionado à iniciativa.', 'ok'); }, null, 'star'],
+        ['Importar ficha…', () => App.ficha.applyToToken(tok), null, 'upload'],
+        tok.sheet ? ['Ver ficha…', () => App.ficha.openToken(tok), null, 'filetext'] : null,
+        ['Excluir', async () => { if (await this.confirm(`Excluir ${tok.name}?`)) { App.undo.push({ label: 'excluir', undo: () => { App.state.scene().tokens.push(tok); App.state.broadcastToken(tok); }, redo: () => App.state.hostDeleteTokens([tok.id]) }); App.state.hostDeleteTokens([tok.id]); } }, 'warn', 'trash'],
       ]);
     } else {
       const mine = (tok.owners || []).includes(App.state.view.ownPlayerId);
       this.ctx(x, y, [
-        mine ? ['Ouvir por aqui (sons)', () => App.net.send({ k: 'listener.set', tokenId: tok.id })] : null,
-        mine ? ['Editar barras…', () => this.barsDialog()] : null,
-        ['Rolar d20', () => App.dice.playerRoll('d20', 'public')],
+        mine ? ['Ouvir por aqui (sons)', () => App.net.send({ k: 'listener.set', tokenId: tok.id }), null, 'music'] : null,
+        mine ? ['Editar barras…', () => this.barsDialog(), null, 'bars'] : null,
+        ['Rolar d20', () => App.dice.playerRoll('d20', 'public'), null, 'dice'],
       ]);
     }
   }
   condMenu(tok) {
-    const items = CONDITIONS.map(c => [`${c.icon} ${c.label}`, () => { tok.conditions = tok.conditions || []; tok.conditions.push({ ...c }); App.state.hostUpdateTokens([tok]); }]);
+    const items = CONDITIONS.map(c => [c.label, () => { tok.conditions = tok.conditions || []; tok.conditions.push({ icon: c.icon, label: c.label }); App.state.hostUpdateTokens([tok]); }, null, c.icon]);
     this.ctx(innerWidth / 2 - 100, 120, items);
   }
   wallMenu(w, x, y) {
-    if (w.lockedEdit) { this.ctx(x, y, [['Destravar edição', () => { w.lockedEdit = false; App.state.markDirty(); }]]); return; }
+    if (w.lockedEdit) { this.ctx(x, y, [['Destravar edição', () => { w.lockedEdit = false; App.state.markDirty(); }, null, 'unlock']]); return; }
     const kindItems = Object.entries(WALL_KINDS).map(([k, v]) => [v.label, () => { w.kind = k; App.state.hostUpdateWall(w); }]);
     this.ctx(x, y, [
-      ['Tipo', () => this.ctx(x + 120, y, kindItems)],
-      w.kind === 'door' || w.kind === 'secret' ? [w.state === 'open' ? 'Fechar' : 'Abrir', () => App.state.toggleDoor(w)] : null,
-      (w.kind === 'door' || w.kind === 'secret') ? [w.state === 'locked' ? 'Destrancar' : 'Trancar', () => { w.state = w.state === 'locked' ? 'closed' : 'locked'; App.state.hostUpdateWall(w); }] : null,
-      w.kind === 'secret' && !w.revealed ? ['Revelar porta secreta', () => { w.revealed = true; App.state.hostUpdateWall(w); }] : null,
-      ['Isolamento sonoro…', () => this.ctx(x + 120, y, Object.entries(ISO_LEVELS).map(([k, v]) => [`${v.label} (${v.db} dB)`, () => { w.isolation = k; App.state.hostUpdateWall(w); }]))],
-      ['Dividir no meio', () => { App.walls.splitWall(w); App.state.hostUpdateWall(w); }],
-      ['Excluir', async () => { if (await this.confirm('Excluir segmento?')) { const before = App.state.scene().walls.slice(); App.state.hostDeleteWalls([w.id]); App.undo.pushWalls('excluir parede', before, App.state.scene().walls.slice()); } }, 'warn'],
+      ['Tipo', () => this.ctx(x + 120, y, kindItems), null, 'wall'],
+      w.kind === 'door' || w.kind === 'secret' ? [w.state === 'open' ? 'Fechar' : 'Abrir', () => App.state.toggleDoor(w), null, w.state === 'open' ? 'doorclosed' : 'dooropen'] : null,
+      (w.kind === 'door' || w.kind === 'secret') ? [w.state === 'locked' ? 'Destrancar' : 'Trancar', () => { w.state = w.state === 'locked' ? 'closed' : 'locked'; App.state.hostUpdateWall(w); }, null, w.state === 'locked' ? 'unlock' : 'lock'] : null,
+      w.kind === 'secret' && !w.revealed ? ['Revelar porta secreta', () => { w.revealed = true; App.state.hostUpdateWall(w); }, null, 'eye'] : null,
+      ['Isolamento sonoro…', () => this.ctx(x + 120, y, Object.entries(ISO_LEVELS).map(([k, v]) => [`${v.label} (${v.db} dB)`, () => { w.isolation = k; App.state.hostUpdateWall(w); }])), null, 'vol'],
+      ['Dividir no meio', () => { App.walls.splitWall(w); App.state.hostUpdateWall(w); }, null, 'scissors'],
+      ['Excluir', async () => { if (await this.confirm('Excluir segmento?')) { const before = App.state.scene().walls.slice(); App.state.hostDeleteWalls([w.id]); App.undo.pushWalls('excluir parede', before, App.state.scene().walls.slice()); } }, 'warn', 'trash'],
     ]);
   }
   mapMenu(p, x, y) {
     if (!App.state.isHost) return;
     this.ctx(x, y, [
-      ['Novo token aqui', () => this.tokenDialog(null, p)],
-      ['Rolar d20 (mestre)', () => App.dice.gmRoll('d20', 'public')],
-      ['Ping', () => { App.state.broadcast({ k: 'ping', x: p.x, y: p.y }); App.render.addPing(p.x, p.y); }],
+      ['Novo token aqui', () => this.tokenDialog(null, p), null, 'token'],
+      ['Rolar d20 (mestre)', () => App.dice.gmRoll('d20', 'public'), null, 'dice'],
+      ['Ping', () => { App.state.broadcast({ k: 'ping', x: p.x, y: p.y }); App.render.addPing(p.x, p.y); }, null, 'crosshair'],
     ]);
   }
   selectWall(w) { App.ui.toast(`Segmento selecionado: ${WALL_KINDS[w.kind].label}. Botão direito para editar.`, 'info', 1800); }
@@ -816,8 +824,8 @@ export class UI {
       card.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         this.ctx(e.clientX, e.clientY, [
-          ['Mostrar para todos', () => App.handouts.gmShow(h, null)],
-          ['Excluir', async () => { if (await this.confirm(`Excluir "${h.name}"?`)) { App.state.campaign.handouts = list.filter(x => x.id !== h.id); App.state.markDirty(); this.refreshHandouts(); } }],
+          ['Mostrar para todos', () => App.handouts.gmShow(h, null), null, 'eye'],
+          ['Excluir', async () => { if (await this.confirm(`Excluir "${h.name}"?`)) { App.state.campaign.handouts = list.filter(x => x.id !== h.id); App.state.markDirty(); this.refreshHandouts(); } }, 'warn', 'trash'],
         ]);
       });
       grid.appendChild(card);
@@ -828,8 +836,8 @@ export class UI {
           const inp = el('input', { type: 'file', accept: 'image/*', multiple: true });
           inp.addEventListener('change', async () => { for (const f of inp.files) await App.handouts.gmUpload(f); });
           inp.click();
-        } }, '+ Imagem'),
-        el('button', { class: 'btn small warn', onclick: () => App.handouts.gmClose() }, 'Encerrar handout'),
+        } }, svgIcon('plus', 13), ' Imagem'),
+        el('button', { class: 'btn small warn', onclick: () => App.handouts.gmClose() }, svgIcon('cross', 13), ' Encerrar handout'),
       ),
       el('p', { class: 'hint' }, 'A imagem só é enviada no momento de mostrar, e apenas aos escolhidos. Botão direito → destinatários.'),
       grid,
@@ -860,133 +868,362 @@ export class UI {
   }
 
   // ================= aba Áudio (rádio) =================
+  // v2: cartões colapsáveis (Tocando agora, Músicas, Efeitos, Mixagem, Transmissão, Sons de token)
+  // com medidor por canal, mudo por barramento, volume por faixa, progresso e arrastar arquivos.
+  _audioSecs() {
+    if (!this._auSecs) { try { this._auSecs = JSON.parse(localStorage.getItem('vtt-audio-secs') || '{}') || {}; } catch (e) { this._auSecs = {}; } }
+    return this._auSecs;
+  }
+  _audioSecToggle(key, card) {
+    card.classList.toggle('closed');
+    const secs = this._audioSecs();
+    secs[key] = !card.classList.contains('closed');
+    try { localStorage.setItem('vtt-audio-secs', JSON.stringify(secs)); } catch (e) {}
+  }
+  _auCard(key, title, icon, { right = null, tools = null, open = null } = {}) {
+    const secs = this._audioSecs();
+    const isOpen = open != null ? open : (key in secs ? !!secs[key] : true);
+    const chev = auIcon('chev', 15); chev.classList.add('au-chev');
+    const head = el('div', { class: 'au-head' }, icon, el('span', { class: 'au-ttl' }, title), right, tools, chev);
+    const body = el('div', { class: 'au-body' });
+    const card = el('div', { class: `au-card${key === 'player' ? ' au-card-player' : ''}${isOpen ? '' : ' closed'}` }, head, body);
+    head.addEventListener('click', (e) => { if (e.target.closest('button')) return; this._audioSecToggle(key, card); });
+    return { card, body };
+  }
+  // fader de mixagem: [ícone] rótulo · % · [M] + slider (+ VU opcional); duplo clique no rótulo restaura o padrão
+  _auFader({ label, icon, get, set, mute = null, meter = false, def = null }) {
+    const pct = el('span', { class: 'au-pct' }, Math.round(get() * 100) + '%');
+    const slider = el('input', { type: 'range', min: 0, max: 100, value: Math.round(get() * 100) });
+    slider.addEventListener('input', () => { set(slider.value / 100); pct.textContent = slider.value + '%'; });
+    const nameEl = el('span', { class: 'au-fname' }, label);
+    if (def != null) {
+      nameEl.title = 'Duplo clique restaura o padrão';
+      nameEl.addEventListener('dblclick', () => { slider.value = Math.round(def * 100); set(def); pct.textContent = Math.round(def * 100) + '%'; });
+    }
+    const drawMute = () => {
+      if (!muteBtn) return;
+      const on = !!mute.get();
+      muteBtn.classList.toggle('on', on);
+      muteBtn.title = on ? 'Retomar' : 'Silenciar';
+      muteBtn.innerHTML = '';
+      muteBtn.appendChild(auIcon(on ? 'volx' : 'vol', 15));
+    };
+    let muteBtn = null;
+    if (mute) {
+      muteBtn = el('button', { class: 'au-mute' });
+      drawMute();
+      muteBtn.addEventListener('click', () => { mute.set(!mute.get()); drawMute(); });
+    }
+    const meterFill = el('span', { class: 'au-vu-fill' });
+    const row = el('div', { class: 'au-fader' },
+      el('div', { class: 'au-frow' }, icon, nameEl, pct, muteBtn),
+      el('div', { class: 'au-fslide' }, slider),
+      meter ? el('div', { class: 'au-vu' }, meterFill) : null);
+    const sync = () => { const v = Math.round(clamp(get(), 0, 1) * 100); slider.value = v; pct.textContent = v + '%'; drawMute(); };
+    return { row, slider, pct, meterFill: meter ? meterFill : null, sync };
+  }
+  // painel em janela separada: botão no topo do painel de áudio (só na janela principal)
+  _auPopRow() {
+    if (!App.audioBridge?.openPop) return null;
+    return el('div', { class: 'au-poprow' },
+      el('span', { class: 'hint' }, 'Painel da mesa'),
+      el('button', { class: 'btn tiny', title: 'Abrir este painel numa janela/aba separada — o áudio continua tocando na mesa', onclick: () => App.audioBridge.openPop() }, auIcon('external', 13), ' Janela separada'));
+  }
   refreshAudioPanel() {
     const pane = $('#pane-audio'); if (!pane) return;
     if (!App.state.isHost) { this.refreshAudioClient(pane); return; }
-    pane.innerHTML = '';
     const A = App.audio;
-    const trackList = el('div', { class: 'col' });
-    const drawTracks = () => {
-      trackList.innerHTML = '';
-      A.tracks.forEach((t, i) => {
-        trackList.appendChild(el('div', { class: `row ${i === A.current ? 'active-row' : ''}` },
-          el('span', { class: 'grow ellipsis', onclick: () => A.play(i) }, `${i + 1}. ${t.name}`),
-          el('button', { class: 'ibtn', title: 'Tocar', onclick: () => A.play(i) }, '▶'),
-          el('button', { class: 'ibtn warn', onclick: () => { A.removeTrack(i); drawTracks(); } }, '🗑')));
+    const scroll = pane.scrollTop || 0;
+    pane.innerHTML = '';
+    const R = this._audioRefs = { pane, meterFills: {} };
+    const popRow = this._auPopRow();
+    if (popRow) pane.append(popRow);
+    if (!pane._auDropGuard) { // soltar arquivo fora dos cartões não pode abrir o arquivo no navegador
+      pane._auDropGuard = true;
+      pane.addEventListener('dragover', (e) => e.preventDefault());
+      pane.addEventListener('drop', (e) => e.preventDefault());
+    }
+    const pick = (cb) => { const inp = el('input', { type: 'file', accept: 'audio/*', multiple: true }); inp.addEventListener('change', async () => { for (const f of inp.files) await cb(f); inp.value = ''; }); inp.click(); };
+    const dropify = (body, cb) => { // arraste arquivos para adicionar
+      body.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); body.classList.add('drop'); } });
+      body.addEventListener('dragleave', (e) => { if (!body.contains(e.relatedTarget)) body.classList.remove('drop'); });
+      body.addEventListener('drop', (e) => {
+        e.preventDefault(); body.classList.remove('drop');
+        for (const f of e.dataTransfer.files) if ((f.type && f.type.startsWith('audio')) || /\.(mp3|ogg|oga|wav|m4a|flac|opus|weba|webm)$/i.test(f.name)) cb(f);
       });
-      if (!A.tracks.length) trackList.appendChild(el('span', { class: 'hint' }, 'Nenhuma faixa carregada.'));
     };
-    drawTracks();
-    const sfxList = el('div', { class: 'col' });
-    const drawSfx = () => {
-      sfxList.innerHTML = '';
-      A.sfx.forEach((s) => {
-        sfxList.appendChild(el('div', { class: 'row' },
-          el('span', { class: 'grow ellipsis' }, s.name),
-          el('button', { class: 'ibtn', onclick: () => A.playSfx(s.id) }, '▶'),
-          el('button', { class: 'ibtn warn', onclick: () => { A.removeSfx(s.id); drawSfx(); } }, '🗑')));
-      });
-      if (!A.sfx.length) sfxList.appendChild(el('span', { class: 'hint' }, 'Nenhum efeito carregado.'));
-    };
-    drawSfx();
-    const meter = el('div', { class: 'meter' }, el('div', { class: 'meter-fill' }));
-    const meterLoop = () => {
-      if (!document.body.contains(meter)) return;
-      meter.firstChild.style.width = Math.round(App.audio.level() * 100) + '%';
-      requestAnimationFrame(meterLoop);
-    };
-    requestAnimationFrame(meterLoop);
-    const vol = (label, key) => {
-      const r = el('input', { type: 'range', min: 0, max: 100, value: Math.round((A.volumes[key] ?? 0.9) * 100) });
-      r.addEventListener('input', () => App.audio.setVolume(key, r.value / 100));
-      return el('label', { class: 'volrow' }, el('span', {}, label), r);
-    };
-    pane.append(
-      el('h4', {}, 'Rádio da mesa'),
-      el('div', { class: 'row' },
-        el('button', { class: 'btn small', onclick: () => { const inp = el('input', { type: 'file', accept: 'audio/*', multiple: true }); inp.addEventListener('change', async () => { for (const f of inp.files) await A.addTrack(f); drawTracks(); }); inp.click(); } }, '+ Músicas'),
-        el('button', { class: 'btn small', onclick: () => { const inp = el('input', { type: 'file', accept: 'audio/*', multiple: true }); inp.addEventListener('change', async () => { for (const f of inp.files) await A.addSfx(f); drawSfx(); }); inp.click(); } }, '+ Efeitos'),
-        el('button', { class: 'btn small', onclick: () => A.captureTab() }, 'Capturar aba'),
-        el('button', { class: 'btn small', onclick: () => A.prevTrack() }, '⏮'),
-        el('button', { class: 'btn small', onclick: () => A.playing() ? A.pause() : A.current >= 0 ? A.resume() : A.play(0) }, '⏯'),
-        el('button', { class: 'btn small', onclick: () => A.next() }, '⏭'),
-      ),
-      el('div', { class: 'row' },
-        el('button', { class: `btn small ${A.repeat ? 'primary' : ''}`, onclick: (e) => { A.repeat = !A.repeat; e.target.classList.toggle('primary', A.repeat); } }, '↻ Repetir'),
-        el('button', { class: `btn small ${A.shuffle ? 'primary' : ''}`, onclick: (e) => { A.shuffle = !A.shuffle; e.target.classList.toggle('primary', A.shuffle); } }, '🔀 Aleatório'),
-        el('button', { class: `btn small ${A.transmitOn ? 'primary' : ''}`, onclick: () => A.setTransmit(!A.transmitOn) }, '📡 Transmitir'),
-      ),
-      trackList,
-      el('div', { class: 'row' },
-        el('span', { class: 'hint' }, 'Bitrate:'),
-        el('button', { class: `btn tiny ${App.state.campaign.settings.radioBitrate !== 48000 ? 'primary' : ''}`, onclick: () => { A.setBitrate(96000); this.refreshAudioPanel(); } }, '96 kbps'),
-        el('button', { class: `btn tiny ${App.state.campaign.settings.radioBitrate === 48000 ? 'primary' : ''}`, onclick: () => { A.setBitrate(48000); this.refreshAudioPanel(); } }, '48 kbps'),
-      ),
-      vol('Geral', 'master'), vol('Música', 'music'), vol('Efeitos', 'sfx'), vol('Monitor local', 'monitor'),
-      el('p', { class: 'hint' }, 'Nível de saída:'), meter,
-      el('h4', {}, 'Efeitos curtos'),
-      sfxList,
-      el('h4', {}, 'Sons de token'),
-      el('div', { class: 'row' },
-        el('button', { class: 'btn small warn', onclick: () => App.spatial.stopAll() }, 'Parar todos os sons'),
-      ),
-      el('div', { id: 'audibility' }),
+
+    // ---------- Tocando agora ----------
+    R.badge = el('span', { class: 'au-badge' });
+    R.title = el('div', { class: 'au-now-title ellipsis' }, A.tracks[A.current]?.name || 'Nenhuma faixa');
+    R.playBtn = el('button', { class: 'au-play', title: 'Tocar / pausar', onclick: () => (A.playing() ? A.pause() : (A.current >= 0 ? A.resume() : A.play(0))) });
+    R.repeatBtn = el('button', { class: `au-tbtn tgl${A.repeat ? ' on' : ''}`, title: 'Repetir', onclick: () => { A.setRepeat(!A.repeat); R.repeatBtn.classList.toggle('on', A.repeat); } }, auIcon('repeat', 15));
+    R.shfBtn = el('button', { class: `au-tbtn tgl${A.shuffle ? ' on' : ''}`, title: 'Ordem aleatória', onclick: () => { A.setShuffle(!A.shuffle); R.shfBtn.classList.toggle('on', A.shuffle); } }, auIcon('shuffle', 15));
+    R.progFill = el('div', { class: 'au-prog-fill' });
+    R.progTime = el('span', { class: 'au-prog-time' }, '—');
+    R.progWrap = el('div', { class: 'au-prog hidden' }, el('div', { class: 'au-prog-bar' }, R.progFill), R.progTime);
+    R.meterFill = el('span', { class: 'au-vu-fill' });
+    (R.meterFills.master = []).push(R.meterFill);
+    const player = this._auCard('player', 'Tocando agora', auIcon('music', 16), { right: R.badge });
+    player.body.append(
+      R.title,
+      R.progWrap,
+      el('div', { class: 'au-transport' },
+        el('button', { class: 'au-tbtn', title: 'Faixa anterior', onclick: () => A.prevTrack() }, auIcon('prev', 16)),
+        R.playBtn,
+        el('button', { class: 'au-tbtn', title: 'Próxima faixa', onclick: () => A.next() }, auIcon('next', 16)),
+        el('span', { class: 'au-tsep' }),
+        R.repeatBtn, R.shfBtn),
+      el('div', { class: 'au-master-vu' }, el('span', { class: 'au-vu-lbl' }, 'Saída'), el('div', { class: 'au-vu' }, R.meterFill)),
     );
+
+    // ---------- Músicas ----------
+    R.trackCount = el('span', { class: 'au-count' });
+    const mus = this._auCard('music', 'Músicas', auIcon('list', 16), { right: R.trackCount });
+    R.trackList = el('div', { class: 'au-list' });
+    dropify(mus.body, (f) => A.addTrack(f));
+    mus.body.append(
+      el('div', { class: 'row end' }, el('button', { class: 'btn tiny', onclick: () => pick((f) => A.addTrack(f)) }, auIcon('plus', 13), ' Adicionar')),
+      R.trackList,
+      el('p', { class: 'au-drop-hint hint' }, 'Solte os arquivos aqui para adicioná-los'),
+    );
+
+    // ---------- Efeitos ----------
+    R.sfxCount = el('span', { class: 'au-count' });
+    const sfxC = this._auCard('sfx', 'Efeitos', auIcon('zap', 16), { right: R.sfxCount });
+    R.sfxGrid = el('div', { class: 'au-sfx-grid' });
+    dropify(sfxC.body, (f) => A.addSfx(f));
+    sfxC.body.append(
+      el('div', { class: 'row end' }, el('button', { class: 'btn tiny', onclick: () => pick((f) => A.addSfx(f)) }, auIcon('plus', 13), ' Adicionar')),
+      R.sfxGrid,
+      el('p', { class: 'au-drop-hint hint' }, 'Solte os arquivos aqui para adicioná-los'),
+    );
+
+    // ---------- Mixagem ----------
+    const mixTools = el('button', { class: 'ibtn-s', title: 'Restaurar mixagem padrão', onclick: () => { A.resetMix(); this.refreshAudioPanel(); } }, auIcon('undo', 14));
+    const mix = this._auCard('mix', 'Mixagem', auIcon('mixer', 16), { tools: mixTools });
+    R.faders = {};
+    const mkFader = (key, label, icName, meter, def) => {
+      const f = this._auFader({ label, icon: auIcon(icName, 15), get: () => A.volumes[key], set: (v) => A.setVolume(key, v), mute: { get: () => A.mutes[key], set: (v) => A.setMute(key, v) }, meter, def });
+      R.faders[key] = f;
+      if (f.meterFill) (R.meterFills[key] ||= []).push(f.meterFill);
+      mix.body.appendChild(f.row);
+    };
+    mkFader('master', 'Geral', 'vol', true, 0.9);
+    mkFader('music', 'Música', 'music', true, 0.9);
+    mkFader('sfx', 'Efeitos', 'zap', true, 0.9);
+    mkFader('monitor', 'Monitor local', 'phones', false, 0.35);
+    mix.body.appendChild(el('p', { class: 'hint' }, 'Monitor local é só o que você ouve; Música e Efeitos são o que os jogadores recebem pela rádio.'));
+
+    // ---------- Transmissão ----------
+    R.txSwitch = el('button', { class: `au-switch${A.transmitOn ? ' on' : ''}`, role: 'switch', 'aria-label': 'Transmitir a rádio', title: 'Ligar / desligar a rádio para os jogadores' });
+    R.txSwitch.addEventListener('click', () => A.setTransmit(!A.transmitOn));
+    const tx = this._auCard('tx', 'Transmissão', auIcon('radio', 16), {});
+    const bitrate = App.state.campaign.settings.radioBitrate;
+    R.bitBtns = [96, 48].map((kbps) => {
+      const b = el('button', { title: `${kbps} kbps por jogador`, onclick: () => { A.setBitrate(kbps * 1000); R.bitBtns.forEach(x => x.classList.remove('on')); b.classList.add('on'); } }, kbps + ' kbps');
+      if (bitrate === kbps * 1000 || (kbps === 96 && bitrate !== 48000)) b.classList.add('on');
+      return b;
+    });
+    R.capBtn = el('button', { class: 'btn small', onclick: () => A.captureTab() });
+    R.capState = el('span', { class: 'au-capstate' });
+    tx.body.append(
+      el('div', { class: 'au-txrow' },
+        el('div', { class: 'col' }, el('span', { class: 'au-fname' }, 'Rádio da mesa'), el('span', { class: 'hint' }, 'Música + efeitos + captura')),
+        R.txSwitch),
+      el('div', { class: 'au-txrow stack' }, el('span', { class: 'au-fname' }, 'Qualidade por jogador'), el('div', { class: 'au-seg grow' }, R.bitBtns)),
+      el('div', { class: 'au-txrow' }, R.capBtn, R.capState),
+      el('p', { class: 'hint' }, 'A captura de aba retransmite o áudio de outra aba ou site (Chrome/Edge: marque "compartilhar áudio da aba").'),
+    );
+
+    // ---------- Sons de token ----------
+    R.tokenCount = el('span', { class: 'au-count' });
+    const tok = this._auCard('tokens', 'Sons de token', auIcon('crosshair', 16), { right: R.tokenCount, open: (this._audioSecs().tokens ?? (App.spatial.active.size > 0)) });
+    R.audibility = el('div', { class: 'au-auds' });
+    tok.body.append(
+      el('button', { class: 'btn small warn', onclick: () => App.spatial.stopAll() }, auIcon('stop', 14), ' Parar todos'),
+      el('p', { class: 'hint' }, 'Toque os sons no menu do token selecionado (teclas 1–4; 0 para).'),
+      R.audibility,
+    );
+
+    pane.append(player.card, mus.card, sfxC.card, mix.card, tx.card, tok.card);
+    // medidores + progresso da faixa (um só laço rAF; morre quando o painel sai do DOM ou é reconstruído)
+    const loop = () => {
+      if (!document.body.contains(pane) || this._audioRefs !== R) return;
+      for (const [k, fills] of Object.entries(R.meterFills)) {
+        const w = Math.round(clamp(A.levelOf ? A.levelOf(k) : 0, 0, 1) * 100) + '%';
+        for (const f of fills) f.style.width = w;
+      }
+      const elx = A._els[A._activeEl];
+      if (elx && elx.src && isFinite(elx.duration) && elx.duration > 0) {
+        R.progWrap.classList.remove('hidden');
+        R.progFill.style.width = clamp((elx.currentTime / elx.duration) * 100, 0, 100) + '%';
+        R.progTime.textContent = formatClock(elx.currentTime * 1000) + ' / ' + formatClock(elx.duration * 1000);
+      } else R.progWrap.classList.add('hidden');
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+    this._renderTracks();
+    this._renderSfx();
+    this._audioSyncPlayer();
     this.refreshAudibility();
+    pane.scrollTop = scroll;
+  }
+  _renderTracks() {
+    const R = this._audioRefs; if (!R?.trackList) return;
+    const A = App.audio;
+    R.trackList.innerHTML = '';
+    A.tracks.forEach((t, i) => {
+      const v = Math.round((t.vol ?? 1) * 100);
+      const volChip = el('button', { class: `au-tvol${v !== 100 ? ' dim' : ''}`, title: 'Volume desta faixa' }, v + '%');
+      volChip.addEventListener('click', () => this._trackVolPop(i, volChip));
+      R.trackList.appendChild(el('div', { class: `au-track${i === A.current ? ' now' : ''}`, 'data-i': i },
+        el('span', { class: 'au-num' }, String(i + 1).padStart(2, '0')),
+        el('span', { class: 'au-eq' }, el('i'), el('i'), el('i')),
+        el('button', { class: 'au-name ellipsis', title: (t.name || '') + ' — clique para tocar', onclick: () => A.play(i) }, t.name),
+        volChip,
+        el('button', { class: 'ibtn-s warn', title: 'Remover faixa', onclick: () => { A.removeTrack(i); this._renderTracks(); this._audioSyncPlayer(); } }, auIcon('trash', 14))));
+    });
+    if (!A.tracks.length) R.trackList.appendChild(el('p', { class: 'hint au-empty' }, 'Nenhuma faixa. Use "Adicionar" ou arraste arquivos de áudio aqui.'));
+    if (R.trackCount) R.trackCount.textContent = A.tracks.length ? `${A.tracks.length} ${A.tracks.length === 1 ? 'faixa' : 'faixas'}` : '';
+  }
+  _trackVolPop(i, chip) { // volume individual da faixa (10–140%)
+    this.closeMenus();
+    const A = App.audio;
+    const t = A.tracks[i]; if (!t) return;
+    const pct = el('span', { class: 'au-pct', style: { minWidth: '44px', textAlign: 'right' } }, Math.round((t.vol ?? 1) * 100) + '%');
+    const slider = el('input', { type: 'range', min: 10, max: 140, value: Math.round((t.vol ?? 1) * 100) });
+    slider.addEventListener('input', () => {
+      A.setTrackVol(i, slider.value / 100);
+      pct.textContent = slider.value + '%';
+      chip.textContent = slider.value + '%';
+      chip.classList.toggle('dim', +slider.value !== 100);
+    });
+    const m = el('div', { class: 'ctx-menu au-volpop' },
+      el('div', { class: 'row spread' }, el('span', { class: 'hint' }, `Volume de "${t.name}"`), pct),
+      slider,
+      el('button', { class: 'ctx-item', onclick: () => { A.setTrackVol(i, 1); this.closeMenus(); this._renderTracks(); } }, 'Restaurar 100%'));
+    document.body.appendChild(m);
+    const r = chip.getBoundingClientRect();
+    m.style.left = clamp(r.right - 230, 8, innerWidth - 246) + 'px';
+    m.style.top = Math.min(r.bottom + 6, innerHeight - 140) + 'px';
+    const off = (e) => { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('pointerdown', off, true); } };
+    setTimeout(() => document.addEventListener('pointerdown', off, true), 0);
+  }
+  _renderSfx() {
+    const R = this._audioRefs; if (!R?.sfxGrid) return;
+    const A = App.audio;
+    R.sfxGrid.innerHTML = '';
+    A.sfx.forEach((s) => {
+      const tile = el('div', { class: 'au-sfx' },
+        el('button', { class: 'au-sfx-play', title: (s.name || '') + ' — clique para tocar', onclick: () => { A.playSfx(s.id); tile.classList.remove('pulse'); void tile.offsetWidth; tile.classList.add('pulse'); } },
+          auIcon('play', 14), el('span', { class: 'ellipsis' }, s.name)),
+        el('button', { class: 'au-sfx-x', title: 'Remover efeito', onclick: (e) => { e.stopPropagation(); A.removeSfx(s.id); this._renderSfx(); } }, auIcon('cross', 12)));
+      R.sfxGrid.appendChild(tile);
+    });
+    if (!A.sfx.length) R.sfxGrid.appendChild(el('p', { class: 'hint au-empty' }, 'Nenhum efeito. Use "Adicionar" ou arraste arquivos de áudio aqui.'));
+    if (R.sfxCount) R.sfxCount.textContent = A.sfx.length ? `${A.sfx.length} ${A.sfx.length === 1 ? 'efeito' : 'efeitos'}` : '';
+  }
+  _markCurrent() {
+    const R = this._audioRefs; if (!R?.trackList) return;
+    const cur = App.audio.current;
+    R.trackList.querySelectorAll('.au-track').forEach(row => row.classList.toggle('now', +row.dataset.i === cur));
+  }
+  // atualizações leves (sem reconstruir o painel): player, contagens, faders e captura
+  _audioSyncPlayer() {
+    const R = this._audioRefs; if (!R?.pane || !App.state.isHost) return;
+    const A = App.audio;
+    const track = A.tracks[A.current];
+    if (R.title) { const txt = track?.name || 'Nenhuma faixa'; if (R.title.textContent !== txt) R.title.textContent = txt; }
+    if (R.badge) {
+      const state = !A.transmitOn ? 'off' : A.playing() ? 'on' : (A.current >= 0 ? 'paused' : 'idle');
+      const txt = { on: 'NO AR', paused: 'PAUSADA', idle: 'PARADA', off: 'DESLIGADA' }[state];
+      if (R.badge.textContent !== txt) { R.badge.textContent = txt; R.badge.className = 'au-badge ' + state; }
+    }
+    if (R.playBtn && R._playState !== (A.playing() ? 'p' : 's')) {
+      R._playState = A.playing() ? 'p' : 's';
+      R.playBtn.innerHTML = '';
+      R.playBtn.appendChild(auIcon(A.playing() ? 'pause' : 'play', 20));
+    }
+    if (R.txSwitch) R.txSwitch.classList.toggle('on', A.transmitOn);
+    if (R.capBtn && R.capState) {
+      const cap = !!A._capture;
+      if (R.capBtn._cap !== cap) {
+        R.capBtn._cap = cap;
+        R.capBtn.innerHTML = '';
+        R.capBtn.append(auIcon('screen', 15), cap ? ' Parar captura' : ' Capturar áudio da aba');
+        R.capBtn.classList.toggle('warn', cap);
+        R.capState.textContent = cap ? 'Ativa' : '';
+        R.capState.classList.toggle('on', cap);
+      }
+    }
+  }
+  syncAudioUI() {
+    const R = this._audioRefs; if (!R?.pane || !App.state.isHost) return;
+    this._audioSyncPlayer();
+    this._markCurrent();
+    for (const f of Object.values(R.faders || {})) f.sync();
+  }
+  rebuildAudioList(kind) {
+    if (!this._audioRefs?.pane || !App.state.isHost) return;
+    if (kind === 'tracks') this._renderTracks();
+    else if (kind === 'sfx') this._renderSfx();
   }
   refreshAudioClient(pane) {
     pane.innerHTML = '';
-    const A = App.audio;
-    const rv = el('input', { type: 'range', min: 0, max: 100, value: Math.round(A.radioVol * 100) });
-    rv.addEventListener('input', () => A.setRadioVolume(rv.value / 100));
-    const rm = el('input', { type: 'checkbox', checked: A.radioMuted ? true : null });
-    rm.addEventListener('change', () => A.setRadioMuted(rm.checked));
-    const S = App.spatial;
-    const sv = el('input', { type: 'range', min: 0, max: 100, value: Math.round(S.settings.volume * 100) });
-    sv.addEventListener('input', () => S.setVolume(sv.value / 100));
-    const sm = el('input', { type: 'checkbox', checked: S.settings.muted ? true : null });
-    sm.addEventListener('change', () => S.setMuted(sm.checked));
-    const mode = el('select', { class: 'inp' },
-      el('option', { value: 'hrtf', selected: S.settings.mode === 'hrtf' }, '3D (HRTF, fones)'),
-      el('option', { value: 'stereo', selected: S.settings.mode === 'stereo' }, 'Estéreo'),
-      el('option', { value: 'mono', selected: S.settings.mode === 'mono' }, 'Mono'));
-    mode.addEventListener('change', () => S.setMode(mode.value));
+    const A = App.audio, S = App.spatial;
+    const secs = this._audioSecs();
+    const popRow = this._auPopRow();
+    if (popRow) pane.append(popRow);
+    // rádio do mestre
+    const radio = this._auCard('radio', 'Rádio do mestre', auIcon('radio', 16), { open: (secs.radio ?? true) });
+    const volF = this._auFader({ label: 'Volume', icon: auIcon('vol', 15), get: () => A.radioVol, set: (v) => A.setRadioVolume(v), mute: { get: () => A.radioMuted, set: (v) => A.setRadioMuted(v) } });
+    radio.body.append(volF.row, el('span', { class: 'au-now-line ellipsis', id: 'radio-now' }, App.state.view?.audio?.track ? `Tocando: ${App.state.view.audio.track}` : '—'));
+    // sons de token
+    const snd = this._auCard('tok', 'Sons de token', auIcon('crosshair', 16), { open: (secs.tok ?? true) });
+    const svF = this._auFader({ label: 'Volume', icon: auIcon('vol', 15), get: () => S.settings.volume, set: (v) => S.setVolume(v), mute: { get: () => S.settings.muted, set: (v) => S.setMuted(v) } });
+    const MODES = { hrtf: '3D (fones)', stereo: 'Estéreo', mono: 'Mono' };
+    const segBtns = Object.entries(MODES).map(([m, label]) => el('button', { class: S.settings.mode === m ? 'on' : '', title: label, onclick: (e) => { S.setMode(m); segBtns.forEach(b => b.classList.remove('on')); e.currentTarget.classList.add('on'); } }, label));
     const ind = el('input', { type: 'checkbox', checked: S.settings.indicator ? true : null });
     ind.addEventListener('change', () => { S.settings.indicator = ind.checked; S._refreshIndicator(); });
-    pane.append(
-      el('h4', {}, 'Rádio (música do mestre)'),
-      el('label', { class: 'volrow' }, el('span', {}, 'Volume'), rv),
-      el('label', { class: 'chk' }, rm, ' Mudo'),
-      el('p', { class: 'hint', id: 'radio-now' }, App.state.view?.audio?.track ? `Tocando: ${App.state.view.audio.track}` : '—'),
-      el('h4', {}, 'Sons de token'),
-      el('label', { class: 'volrow' }, el('span', {}, 'Volume'), sv),
-      el('label', { class: 'chk' }, sm, ' Mudo'),
-      el('label', {}, 'Espacialização'), mode,
-      el('label', { class: 'chk' }, ind, ' Indicador visual da direção do som'),
-    );
+    snd.body.append(svF.row,
+      el('div', { class: 'au-txrow stack' }, el('span', { class: 'au-fname' }, 'Espacialização'), el('div', { class: 'au-seg grow' }, segBtns)),
+      el('label', { class: 'chk' }, ind, ' Indicador visual da direção do som'));
+    pane.append(radio.card, snd.card);
   }
   refreshAudioState() {
-    const now = $('#radio-now');
     const a = App.state.isHost ? App.audio.stateMsg() : App.state.view?.audio;
+    const now = $('#radio-now');
     if (now && a) now.textContent = a.transmit && a.track ? `Tocando: ${a.track}` : (a.transmit ? 'No ar (sem faixa)' : 'Rádio desligada');
+    if (App.state.isHost) this._audioSyncPlayer();
   }
 
   refreshAudibility() {
-    const box = $('#audibility'); if (!box || !App.state.isHost) return;
+    const R = this._audioRefs;
+    const box = R?.audibility; if (!box || !App.state.isHost) return;
     box.innerHTML = '';
-    if (!App.spatial.active.size) return;
-    box.appendChild(el('h5', {}, 'Audibilidade'));
-    for (const [instId, per] of App.spatial.lastAudit) {
+    const S = App.spatial;
+    if (!S.active.size) { if (R.tokenCount) R.tokenCount.textContent = ''; return; }
+    const tokens = App.state.scene()?.tokens || [];
+    for (const [instId, per] of S.lastAudit) {
+      const inst = S.active.get(instId); if (!inst) continue;
+      const tk = tokens.find(t => t.id === inst.tokenId);
       const rows = [];
       for (const [connId, r] of per) {
-        const p = App.state.part(connId);
-        if (!p) continue;
-        rows.push(el('div', { class: 'row' },
-          el('span', { class: 'grow' }, `${p.name}: ${r.audible ? Math.round(r.vol * 100) + '%' + (r.cutoff < 4000 ? ', abafado' : '') : 'inaudível'}`),
-          el('button', { class: 'ibtn warn', onclick: () => App.spatial.stop(instId) }, '■')));
+        const p = App.state.part(connId); if (!p) continue;
+        const pctv = r.audible ? Math.round((r.vol || 0) * 100) : 0;
+        rows.push(el('div', { class: 'au-aud' },
+          el('span', { class: 'au-aud-name ellipsis' }, p.name),
+          el('div', { class: 'au-aud-bar' }, el('span', { class: 'au-aud-fill', style: { width: pctv + '%', opacity: r.audible ? '1' : '.18' } })),
+          el('span', { class: `au-aud-val${r.audible ? '' : ' off'}` }, r.audible ? `${pctv}%${r.cutoff < 4000 ? ' · abafado' : ''}` : 'fora do alcance')));
       }
-      rows.forEach(r => box.appendChild(r));
+      if (rows.length) box.appendChild(el('div', { class: 'au-aud-grp' },
+        el('div', { class: 'row spread' },
+          el('span', { class: 'grow ellipsis au-aud-ttl' }, (tk?.name || 'Som') + (inst.loop ? ' · contínuo' : '')),
+          el('button', { class: 'ibtn-s warn', title: 'Parar este som', onclick: () => S.stop(instId) }, auIcon('stop', 13))),
+        ...rows));
     }
+    if (R.tokenCount) { const n = S.active.size; R.tokenCount.textContent = `${n} ativo${n > 1 ? 's' : ''}`; }
   }
 
   // ================= aba Dados =================
@@ -1013,13 +1250,13 @@ export class UI {
     const anim = el('input', { type: 'checkbox', checked: App.dice.animEnabled ? true : null });
     anim.addEventListener('change', () => { App.dice.animEnabled = anim.checked; try { localStorage.setItem('diceAnim', anim.checked ? '1' : '0'); } catch (e) {} });
     pane.append(
-      el('div', { class: 'row' }, inp, visSel, el('button', { class: 'btn primary', onclick: go }, 'Rolar')),
+      el('div', { class: 'row' }, inp, visSel, el('button', { class: 'btn primary', onclick: go }, svgIcon('dice', 15), ' Rolar')),
       quick, hist,
       el('label', { class: 'chk' }, anim, ' Animar o resultado do dado'),
       el('h4', {}, 'Macros'),
-      !isGm ? el('button', { class: 'btn small', onclick: () => this.macroDialog() }, '+ Macro') : null,
+      !isGm ? el('button', { class: 'btn small', onclick: () => this.macroDialog() }, svgIcon('plus', 13), ' Macro') : null,
       macros,
-      isGm ? el('button', { class: 'btn small', onclick: () => App.dice.exportHistory() }, 'Exportar histórico') : null,
+      isGm ? el('button', { class: 'btn small', onclick: () => App.dice.exportHistory() }, svgIcon('download', 13), ' Exportar histórico') : null,
       el('h4', {}, 'Iniciativa'), // o jogador também vê a ordem (o mestre já filtra tokens ocultos)
       el('div', { id: 'initiative-box' }),
     );
@@ -1062,7 +1299,7 @@ export class UI {
     for (const m of list) {
       box.appendChild(el('div', { class: 'row' },
         el('button', { class: 'btn small grow', onclick: () => App.dice.playerRoll(m.expr, 'public') }, `${m.label}: ${m.expr}`),
-        el('button', { class: 'ibtn warn', onclick: () => { App.resources.saveMacros(list.filter(x => x.id !== m.id)); this.refreshMacros(); } }, '🗑')));
+        el('button', { class: 'ibtn warn', title: 'Remover macro', onclick: () => { App.resources.saveMacros(list.filter(x => x.id !== m.id)); this.refreshMacros(); } }, svgIcon('trash', 14))));
     }
   }
   refreshInitiative() {
@@ -1076,17 +1313,17 @@ export class UI {
       list.appendChild(el('div', { class: `row ${i === ini.current ? 'active-row' : ''}` },
         el('span', { class: 'grow' }, `${i + 1}. ${e.name}`),
         isGm && !e.hidden ? (() => { const inp = el('input', { class: 'inp tiny w60', type: 'number', value: e.value }); inp.addEventListener('change', () => App.initiative.gmSetValue(e.tokenId, inp.value)); return inp; })() : el('span', { class: 'hint' }, e.hidden ? '??' : e.value),
-        isGm ? el('button', { class: 'ibtn warn', onclick: () => App.initiative.gmRemove([e.tokenId]) }, '🗑') : null));
+        isGm ? el('button', { class: 'ibtn warn', title: 'Remover da iniciativa', onclick: () => App.initiative.gmRemove([e.tokenId]) }, svgIcon('trash', 14)) : null));
     });
     box.append(
       isGm ? el('div', { class: 'row' },
-        el('button', { class: 'btn tiny', onclick: () => { const sel = App.tokens.selectedTokens(); if (sel.length) App.initiative.gmAdd(sel.map(t => t.id)); } }, '+ Selecionados'),
-        el('button', { class: 'btn tiny', onclick: () => App.initiative.gmRollAll() }, 'Rolar tudo (d20)'),
-        el('button', { class: 'btn tiny warn', onclick: () => App.initiative.gmClear() }, 'Limpar')) : null,
+        el('button', { class: 'btn tiny', onclick: () => { const sel = App.tokens.selectedTokens(); if (sel.length) App.initiative.gmAdd(sel.map(t => t.id)); } }, svgIcon('plus', 12), ' Selecionados'),
+        el('button', { class: 'btn tiny', onclick: () => App.initiative.gmRollAll() }, svgIcon('dice', 13), ' Rolar tudo (d20)'),
+        el('button', { class: 'btn tiny warn', onclick: () => App.initiative.gmClear() }, svgIcon('cross', 12), ' Limpar')) : null,
       isGm ? el('div', { class: 'row' },
-        el('button', { class: 'btn small', onclick: () => App.initiative.prev() }, '◀'),
+        el('button', { class: 'btn small', title: 'Anterior', onclick: () => App.initiative.prev() }, svgIcon('chevL', 15)),
         el('span', { class: 'hint' }, `Rodada ${ini.round}`),
-        el('button', { class: 'btn small', onclick: () => App.initiative.next() }, 'Próximo ▶')) :
+        el('button', { class: 'btn small', onclick: () => App.initiative.next() }, 'Próximo ', svgIcon('chevR', 15))) :
         el('p', { class: 'hint' }, `Rodada ${ini.round || 0}`),
       list,
     );
@@ -1103,7 +1340,7 @@ export class UI {
     for (const p of parts) {
       total++;
       if (p.hasMap) mapOk++;
-      const cell = (ok, txt, why = '') => el('span', { class: `ck ${ok ? 'ok' : 'bad'}`, title: ok ? '✓' : (why || 'pendência') }, ok ? '✓' : '✗', ' ' + txt);
+      const cell = (ok, txt, why = '') => el('span', { class: `ck ${ok ? 'ok' : 'bad'}`, title: ok ? '' : (why || 'pendência') }, svgIcon(ok ? 'check' : 'cross', 13), txt);
       // sons de tokens visíveis da cena recebidos por este jogador
       const needed = new Set();
       if (sc && p.role !== 'spectator') for (const t of sc.tokens) { // espectador não recebe sons de token
@@ -1123,8 +1360,8 @@ export class UI {
           cell(!sc?.mapAsset || p.hasMap, 'mapa', 'imagem do mapa ainda não chegou ao jogador'),
           cell(p.audioReady, 'áudio liberado', 'o jogador ainda não clicou em "Entrar na mesa"'),
           cell(soundsOk, `sons${needed.size ? ` (${needed.size})` : ''}`, 'sons dos tokens visíveis ainda não foram recebidos'),
-          el('button', { class: 'ibtn warn', title: 'Remover da mesa', onclick: async () => { if (await this.confirm(`Remover ${p.name} da mesa?`)) App.state.removeParticipant(p.connId); } }, '🗑'),
-          el('button', { class: 'ibtn', title: 'Vincular a um jogador existente (novo aparelho)', onclick: () => this.linkDialog(p.connId) }, '🔗'),
+          el('button', { class: 'ibtn warn', title: 'Remover da mesa', onclick: async () => { if (await this.confirm(`Remover ${p.name} da mesa?`)) App.state.removeParticipant(p.connId); } }, svgIcon('trash', 14)),
+          el('button', { class: 'ibtn', title: 'Vincular a um jogador existente (novo aparelho)', onclick: () => this.linkDialog(p.connId) }, svgIcon('link', 14)),
         )));
     }
     const manualBtn = el('button', { class: 'btn small', onclick: async () => {
@@ -1139,7 +1376,7 @@ export class UI {
           if (App.net.manualAcceptAnswer(connId, answerInp.value)) { this.toast('Jogador conectado!', 'ok'); document.querySelectorAll('.overlay').forEach(o => o.remove()); }
           else this.toast('Código de resposta inválido.', 'err');
         } }, 'Conectar')]);
-    } }, 'Gerar código (jogador sem broker)');
+    } }, svgIcon('hash', 13), ' Gerar código (jogador sem broker)');
     pane.append(
       el('div', { class: 'row spread' },
         el('h4', {}, 'Testar conexão'),
@@ -1148,9 +1385,9 @@ export class UI {
       el('p', { class: 'hint' }, sc?.mapAsset ? `Mapa da cena: ${mapOk}/${total} prontos` : 'Sem mapa na cena ativa.'),
       parts.length ? rows : el('p', { class: 'hint' }, 'Nenhum jogador conectado ainda. Compartilhe o link da sala.'),
       el('h4', {}, 'Comparar com o enviado (depuração da névoa)'),
-      el('button', { class: 'btn small', onclick: () => this.compareDialog() }, 'Abrir painel'),
+      el('button', { class: 'btn small', onclick: () => this.compareDialog() }, svgIcon('search', 13), ' Abrir painel'),
       el('h4', {}, 'Sala'),
-      el('button', { class: 'btn small', onclick: () => App.main.showLinksAgain() }, 'Mostrar links de convite'),
+      el('button', { class: 'btn small', onclick: () => App.main.showLinksAgain() }, svgIcon('link', 13), ' Mostrar links de convite'),
     );
   }
   compareDialog() {
@@ -1179,29 +1416,31 @@ export class UI {
     // rolagem rápida
     const quick = el('div', { class: 'quick-dice' },
       el('input', { class: 'inp mono small', placeholder: 'd20' }),
-      el('button', { class: 'btn tiny', onclick: (e) => {
+      el('button', { class: 'btn tiny', title: 'Rolar', onclick: (e) => {
         const inp = e.target.parentElement.querySelector('input');
         const expr = inp.value.trim() || 'd20';
         App.state.isHost ? App.dice.gmRoll(expr, 'public') : App.dice.playerRoll(expr, 'public');
         inp.value = '';
-      } }, '🎲'));
+      } }, svgIcon('dice', 15)));
     bar.appendChild(quick);
     // relógio
     const clockBox = el('div', { class: 'clock-box' },
-      el('button', { class: 'clock', id: 'clock-display', title: 'Relógio da sessão', onclick: () => this.clockMenu() }, '0:00'),
-      App.state.isHost ? el('button', { class: 'btn tiny', onclick: () => this.breakMenu() }, 'Intervalo') : null,
+      el('button', { class: 'clock', id: 'clock-display', title: 'Relógio da sessão', onclick: () => this.clockMenu() }, svgIcon('clock', 14), el('span', { id: 'clock-txt' }, '0:00')),
+      App.state.isHost ? el('button', { class: 'btn tiny', onclick: () => this.breakMenu() }, svgIcon('pausecircle', 14), ' Intervalo') : null,
     );
     bar.appendChild(clockBox);
+    // ficha do jogador (Ordem Paranormal) — painel embutido ficha/index.html
+    if (!App.state.isHost) bar.appendChild(el('button', { class: 'tbtn', title: 'Minha ficha', 'data-tip': 'Ficha', onclick: () => App.ficha.openOwn() }, svgIcon('filetext', 19)));
     // som
-    bar.appendChild(el('button', { class: 'tbtn', title: 'Som', onclick: () => this.soundMenu() }, '🔊'));
+    bar.appendChild(el('button', { class: 'tbtn', title: 'Som', onclick: () => this.soundMenu() }, svgIcon('vol', 19)));
     // caminho da conexão (VPN ou internet) — jogador/espectador
     if (!App.state.isHost) bar.appendChild(el('span', { id: 'conn-path', class: 'badge', title: 'Caminho da conexão' }, '…'));
     // reações
-    bar.appendChild(el('button', { class: 'tbtn', title: 'Reações', onclick: () => this.reactionMenu() }, '👍'));
+    bar.appendChild(el('button', { class: 'tbtn', title: 'Reações', onclick: () => this.reactionMenu() }, svgIcon('smile', 19)));
     // notas (jogador)
-    if (!App.state.isHost) bar.appendChild(el('button', { class: 'tbtn', title: 'Minhas notas', onclick: () => this.notesDialog() }, '📝'));
+    if (!App.state.isHost) bar.appendChild(el('button', { class: 'tbtn', title: 'Minhas notas', onclick: () => this.notesDialog() }, svgIcon('book', 19)));
     // menu mestre
-    if (App.state.isHost) bar.appendChild(el('button', { class: 'tbtn', title: 'Menu', onclick: () => this.gmMenu() }, '☰'));
+    if (App.state.isHost) bar.appendChild(el('button', { class: 'tbtn', title: 'Menu', onclick: () => this.gmMenu() }, svgIcon('menu', 19)));
     this.root.appendChild(bar);
   }
 
@@ -1223,7 +1462,9 @@ export class UI {
           else this.barsDialog();
         } else this.playerMenu(p);
       });
-      wrap.appendChild(icon);
+      // badge de ficha importada (clicável: abre a ficha)
+      const badge = p.sheet ? el('span', { class: 'sheet-flag', title: 'Ficha importada — abrir', onclick: (e) => { e.stopPropagation(); if (isGm) App.ficha.openView(p.id); else if (p.own) App.ficha.openOwn(); } }, svgIcon('filetext', 10)) : null;
+      wrap.appendChild(el('div', { class: 'p-icon-wrap' }, icon, badge));
       const barsBox = el('div', { class: 'p-bars' });
       for (const b of p.bars || []) this.drawBar(barsBox, b, p);
       wrap.appendChild(barsBox);
@@ -1272,12 +1513,14 @@ export class UI {
           this.toast('Ícone atualizado.', 'ok');
         });
         inp.click();
-      }] : null,
-      isGm || own ? ['Editar barras…', () => this.barsDialog(p)] : null,
-      isGm ? ['Limpar exploração dele (névoa)', () => { App.fog.clearExplored(p.id); this.toast(`Memória de exploração de ${p.name} limpa nesta cena.`, 'ok'); }] : null,
-      isGm ? ['Vincular aparelho…', () => this.linkDialog([...App.state.participants.entries()].find(([, x]) => x.playerId === p.id)?.[0] || '')] : null,
-      isGm ? ['Ver como este jogador', () => { const c = [...App.state.participants.entries()].find(([, x]) => x.playerId === p.id); if (c) App.session.setViewAs(c[0]); }] : null,
-      isGm ? ['Remover da mesa', async () => { const c = [...App.state.participants.entries()].find(([, x]) => x.playerId === p.id); if (c && await this.confirm(`Desconectar ${p.name}?`)) App.state.removeParticipant(c[0]); }, 'warn'] : null,
+      }, null, 'image'] : null,
+      isGm || own ? ['Editar barras…', () => this.barsDialog(p), null, 'bars'] : null,
+      isGm ? ['Importar ficha…', () => App.ficha.importFor(p.id), null, 'upload'] : null,
+      isGm ? ['Ver ficha' + (p.sheet ? '…' : ' (vazia)…'), () => App.ficha.openView(p.id), null, 'filetext'] : null,
+      isGm ? ['Limpar exploração dele (névoa)', () => { App.fog.clearExplored(p.id); this.toast(`Memória de exploração de ${p.name} limpa nesta cena.`, 'ok'); }, null, 'fog'] : null,
+      isGm ? ['Vincular aparelho…', () => this.linkDialog([...App.state.participants.entries()].find(([, x]) => x.playerId === p.id)?.[0] || ''), null, 'link'] : null,
+      isGm ? ['Ver como este jogador', () => { const c = [...App.state.participants.entries()].find(([, x]) => x.playerId === p.id); if (c) App.session.setViewAs(c[0]); }, null, 'eye'] : null,
+      isGm ? ['Remover da mesa', async () => { const c = [...App.state.participants.entries()].find(([, x]) => x.playerId === p.id); if (c && await this.confirm(`Desconectar ${p.name}?`)) App.state.removeParticipant(c[0]); }, 'warn', 'trash'] : null,
     ]);
   }
   barsDialog(p) {
@@ -1317,11 +1560,11 @@ export class UI {
         };
         body.appendChild(el('div', { class: 'row wrap bar-edit' },
           title, color, cur, el('span', {}, '/'), max,
-          el('label', { class: 'chk', title: 'Mostrar aos outros jogadores' }, show, ' 👁'),
-          el('label', { class: 'chk', title: 'Permitir passar do máximo (vida temporária)' }, over, ' +'),
-          canEdit ? el('button', { class: 'ibtn', title: 'Subir (mais visível)', onclick: () => { move(-1); setTimeout(draw, 300); } }, '▲') : null,
-          canEdit ? el('button', { class: 'ibtn', title: 'Descer', onclick: () => { move(1); setTimeout(draw, 300); } }, '▼') : null,
-          canEdit ? el('button', { class: 'ibtn warn', onclick: () => { send({ action: 'delete', bar: { id: b.id } }); setTimeout(draw, 300); } }, '🗑') : null));
+          el('label', { class: 'chk', title: 'Mostrar aos outros jogadores' }, show, svgIcon('eye', 13)),
+          el('label', { class: 'chk', title: 'Permitir passar do máximo (vida temporária)' }, over, svgIcon('plus', 12)),
+          canEdit ? el('button', { class: 'ibtn', title: 'Subir (mais visível)', onclick: () => { move(-1); setTimeout(draw, 300); } }, svgIcon('chevU', 15)) : null,
+          canEdit ? el('button', { class: 'ibtn', title: 'Descer', onclick: () => { move(1); setTimeout(draw, 300); } }, svgIcon('chev', 15)) : null,
+          canEdit ? el('button', { class: 'ibtn warn', title: 'Remover barra', onclick: () => { send({ action: 'delete', bar: { id: b.id } }); setTimeout(draw, 300); } }, svgIcon('trash', 14)) : null));
       });
       if (bars.length >= 4) body.appendChild(el('p', { class: 'hint' }, 'Limite de 4 barras por jogador.'));
       else if (canEdit) {
@@ -1333,8 +1576,8 @@ export class UI {
         }));
         body.appendChild(el('div', { class: 'col' },
           el('div', { class: 'row wrap' },
-            BAR_PRESETS.map(pr => el('button', { class: 'btn tiny', style: { borderColor: pr.color }, onclick: () => { send({ action: 'create', bar: { title: pr.title, color: pr.color, current: 10, max: 10, allowOver: false, show: false } }); setTimeout(draw, 300); } }, `+ ${pr.title}`)),
-            el('button', { class: 'btn tiny', onclick: () => { send({ action: 'create', bar: { title: 'Barra', color: blankColor.v, current: 10, max: 10, allowOver: false, show: false } }); setTimeout(draw, 300); } }, '+ Em branco')),
+            BAR_PRESETS.map(pr => el('button', { class: 'btn tiny', style: { borderColor: pr.color }, title: `Adicionar barra ${pr.title}`, onclick: () => { send({ action: 'create', bar: { title: pr.title, color: pr.color, current: 10, max: 10, allowOver: false, show: false } }); setTimeout(draw, 300); } }, svgIcon('plus', 11), pr.title)),
+            el('button', { class: 'btn tiny', onclick: () => { send({ action: 'create', bar: { title: 'Barra', color: blankColor.v, current: 10, max: 10, allowOver: false, show: false } }); setTimeout(draw, 300); } }, svgIcon('plus', 11), ' Em branco')),
           swatches));
       }
     };
@@ -1345,9 +1588,9 @@ export class UI {
   clockMenu() {
     if (!App.state.isHost) { this.toast(`Relógio da sessão: ${App.clock.display()}`, 'info'); return; }
     this.ctx(innerWidth / 2 - 60, innerHeight - 180, [
-      [App.clock.running ? 'Parar relógio' : 'Iniciar relógio', () => App.clock.running ? App.clock.stop() : App.clock.start()],
-      ['Zerar (soma ao total da campanha)', () => App.clock.reset()],
-      ['Intervalo…', () => this.breakMenu()],
+      [App.clock.running ? 'Parar relógio' : 'Iniciar relógio', () => App.clock.running ? App.clock.stop() : App.clock.start(), null, App.clock.running ? 'pausecircle' : 'play'],
+      ['Zerar (soma ao total da campanha)', () => App.clock.reset(), null, 'rotateccw'],
+      ['Intervalo…', () => this.breakMenu(), null, 'coffee'],
     ]);
   }
   breakMenu() {
@@ -1360,36 +1603,40 @@ export class UI {
   }
   soundMenu() {
     const A = App.audio, S = App.spatial;
-    const m = el('div', { class: 'ctx-menu' });
-    const mk = (label, get, set) => {
-      const r = el('input', { type: 'range', min: 0, max: 100, value: Math.round(get() * 100) });
-      r.addEventListener('input', () => set(r.value / 100));
-      m.appendChild(el('label', { class: 'volrow' }, el('span', {}, label), r));
-    };
-    if (App.state.isHost) { mk('Rádio (monitor local)', () => A.volumes.monitor, v => A.setVolume('monitor', v)); m.appendChild(el('button', { class: 'ctx-item', onclick: () => { this.closeMenus(); $('#pane-audio') || App.ui._onTab('audio'); document.querySelector('[data-tab="audio"]')?.click(); } }, 'Painel de áudio…')); }
-    else { mk('Rádio', () => A.radioVol, v => A.setRadioVolume(v)); mk('Sons de token', () => S.settings.volume, v => S.setVolume(v)); }
+    this.closeMenus();
+    const m = el('div', { class: 'ctx-menu sound-pop' },
+      el('div', { class: 'au-pop-title' }, auIcon('vol', 15), el('span', {}, 'Som')));
+    const addFader = (label, ic, get, set, mute) => m.appendChild(this._auFader({ label, icon: auIcon(ic, 14), get, set, mute }).row);
+    if (App.state.isHost) {
+      addFader('Geral', 'vol', () => A.volumes.master, (v) => A.setVolume('master', v), { get: () => A.mutes.master, set: (v) => A.setMute('master', v) });
+      addFader('Monitor local', 'phones', () => A.volumes.monitor, (v) => A.setVolume('monitor', v), { get: () => A.mutes.monitor, set: (v) => A.setMute('monitor', v) });
+      m.appendChild(el('button', { class: 'ctx-item', onclick: () => { this.closeMenus(); document.querySelector('[data-tab="audio"]')?.click(); } }, 'Painel de áudio…'));
+    } else {
+      addFader('Rádio', 'radio', () => A.radioVol, (v) => A.setRadioVolume(v), { get: () => A.radioMuted, set: (v) => A.setRadioMuted(v) });
+      addFader('Sons de token', 'crosshair', () => S.settings.volume, (v) => S.setVolume(v), { get: () => S.settings.muted, set: (v) => S.setMuted(v) });
+    }
     document.body.appendChild(m);
-    m.style.left = (innerWidth - 260) + 'px';
+    m.style.left = (innerWidth - 300) + 'px';
     m.style.bottom = '70px';
   }
   reactionMenu() {
-    const RE = [['ok', 'Ok'], ['wait', 'Espera'], ['confused', 'Não entendi'], ['pause', 'Preciso de pausa']];
-    this.ctx(innerWidth - 220, innerHeight - 280, RE.map(([k, label]) => [label, () => {
+    const RE = [['ok', 'Ok', 'checkcircle'], ['wait', 'Espera', 'clock'], ['confused', 'Não entendi', 'helpcircle'], ['pause', 'Preciso de pausa', 'pausecircle']];
+    this.ctx(innerWidth - 220, innerHeight - 280, RE.map(([k, label, icon]) => [label, () => {
       if (App.state.isHost) {
         const msg = { k: 'reaction', name: 'Mestre', key: k, t: Date.now() };
         App.state.broadcast(msg);
         this.showReaction(msg); // o mestre também vê o próprio balão
       } else App.net.send({ k: 'reaction', key: k });
-    }]));
+    }, null, icon]));
   }
   gmMenu() {
     this.ctx(innerWidth - 220, innerHeight - 320, [
-      ['Exportar campanha (.vtt.zip)', async () => { const blob = await App.storage.exportZip(App.state.campaign); const { downloadBlob } = await import('./util.js'); downloadBlob(blob, 'campanha.vtt.zip'); }],
-      ['Importar campanha…', () => App.main.importCampaign()],
-      ['Pasta de backup automático…', async () => { if (await App.storage.chooseBackupFolder()) this.toast('Pasta escolhida. Backups serão gravados lá.', 'ok'); }],
-      ['Configurações…', () => this.settingsDialog()],
-      ['Links da sala', () => App.main.showLinksAgain()],
-      ['Ver como…', () => this.cycleViewAs()],
+      ['Exportar campanha (.vtt.zip)', async () => { const blob = await App.storage.exportZip(App.state.campaign); const { downloadBlob } = await import('./util.js'); downloadBlob(blob, 'campanha.vtt.zip'); }, null, 'download'],
+      ['Importar campanha…', () => App.main.importCampaign(), null, 'upload'],
+      ['Pasta de backup automático…', async () => { if (await App.storage.chooseBackupFolder()) this.toast('Pasta escolhida. Backups serão gravados lá.', 'ok'); }, null, 'archive'],
+      ['Configurações…', () => this.settingsDialog(), null, 'settings'],
+      ['Links da sala', () => App.main.showLinksAgain(), null, 'link'],
+      ['Ver como…', () => this.cycleViewAs(), null, 'eye'],
     ]);
   }
   settingsDialog() {
@@ -1422,13 +1669,13 @@ export class UI {
     const ta = el('textarea', { class: 'inp notes', rows: 12, maxlength: 20000 }, txt);
     ta.addEventListener('input', () => App.storage.kvSet(key, ta.value));
     this.modal('Minhas notas (só neste aparelho)', el('div', { class: 'col' }, ta,
-      el('button', { class: 'btn small', onclick: async () => { const { downloadBlob } = await import('./util.js'); downloadBlob(new Blob([ta.value], { type: 'text/plain;charset=utf-8' }), 'minhas-notas.txt'); } }, 'Exportar .txt')));
+      el('button', { class: 'btn small', onclick: async () => { const { downloadBlob } = await import('./util.js'); downloadBlob(new Blob([ta.value], { type: 'text/plain;charset=utf-8' }), 'minhas-notas.txt'); } }, svgIcon('download', 13), ' Exportar .txt')));
   }
   refreshNotes() {
     const pane = $('#pane-notes'); if (!pane || App.state.isHost) return;
     pane.innerHTML = '';
     pane.appendChild(el('p', { class: 'hint' }, 'Notas pessoais ficam só no seu aparelho, sem envio pela rede.'));
-    pane.appendChild(el('button', { class: 'btn small', onclick: () => this.notesDialog() }, 'Abrir notas'));
+    pane.appendChild(el('button', { class: 'btn small', onclick: () => this.notesDialog() }, svgIcon('book', 14), ' Abrir notas'));
     pane.appendChild(el('h4', {}, 'Handouts recebidos'));
     const list = el('div', { class: 'col' });
     App.storage.kvGet('savedHandouts').then(saved => {
@@ -1440,7 +1687,7 @@ export class UI {
           seen.add(h.hash);
           list.appendChild(el('div', { class: 'row' },
             el('span', { class: 'grow ellipsis' }, h.title || 'Handout'),
-            el('button', { class: 'ibtn', onclick: () => App.handouts.openReceived(h) }, 'Ver')));
+            el('button', { class: 'ibtn', title: 'Ver handout', onclick: () => App.handouts.openReceived(h) }, svgIcon('eye', 14))));
         }
         if (!seen.size) list.appendChild(el('span', { class: 'hint' }, 'Nada recebido ainda.'));
       });
@@ -1471,9 +1718,9 @@ export class UI {
       const toks = App.templates.tokensInside(t);
       list.appendChild(el('div', { class: 'col tpl-row' },
         el('div', { class: 'row' },
-          el('span', { class: 'grow' }, `${t.gm ? '⭐' : ''}${App.templates.describe(t)}`),
-          t.gm ? el('button', { class: 'ibtn', title: t.pinned ? 'Desafixar' : 'Fixar', onclick: () => t.pinned ? App.templates.unpin(t) : App.templates.pin(t) }, t.pinned ? '📌' : '📌?') : null,
-          el('button', { class: 'ibtn warn', onclick: () => App.templates.clear(t.id) }, '🗑')),
+          el('span', { class: 'grow' }, t.gm ? svgIcon('star', 13) : null, App.templates.describe(t)),
+          t.gm ? el('button', { class: `ibtn pinbtn${t.pinned ? ' on' : ''}`, title: t.pinned ? 'Desafixar' : 'Fixar', onclick: () => t.pinned ? App.templates.unpin(t) : App.templates.pin(t) }, svgIcon('pin', 14)) : null,
+          el('button', { class: 'ibtn warn', title: 'Remover gabarito', onclick: () => App.templates.clear(t.id) }, svgIcon('trash', 14))),
         el('span', { class: 'hint' }, toks.length ? `Tokens: ${toks.map(x => x.nameVisible === false ? '?' : x.name).join(', ')}` : 'Nenhum token na área.')));
     }
     pane.append(el('h4', {}, 'Gabaritos ativos'), list);
@@ -1523,7 +1770,7 @@ export class UI {
     this.toast(`Conexão: ${p === 'vpn' ? 'rede Radmin VPN' : 'internet'}`, 'info', 4000);
   }
   refreshClock() { this.refreshClockText(); this.refreshBreakBanner(); }
-  refreshClockText() { const c = $('#clock-display'); if (c) c.textContent = App.clock.display(); }
+  refreshClockText() { const c = $('#clock-txt'); if (c) c.textContent = App.clock.display(); }
   showPing(msg) { App.render.addPing(msg.x, msg.y); }
   showRuler(msg) { App.render.addRuler(msg.a, msg.b); }
   handleRemoteOverlay(msg) {
@@ -1537,7 +1784,8 @@ export class UI {
     const chips = [...(dock?.children || [])];
     const chip = chips.find(c => c.querySelector('.p-icon')?.title === msg.name);
     const key = { ok: 'Ok!', wait: 'Espera…', confused: 'Não entendi', pause: 'PRECISO DE PAUSA' }[msg.key] || '…';
-    const bal = el('div', { class: `reaction-bal ${msg.key === 'pause' ? 'warn' : ''}` }, key);
+    const icon = { ok: 'checkcircle', wait: 'clock', confused: 'helpcircle', pause: 'pausecircle' }[msg.key] || 'infocircle';
+    const bal = el('div', { class: `reaction-bal ${msg.key === 'pause' ? 'warn' : ''}` }, svgIcon(icon, 13), key);
     (chip || document.body).appendChild(bal);
     if (msg.key === 'pause' && App.state.isHost) this.toast(`${msg.name} pediu pausa!`, 'warn', 6000);
     setTimeout(() => bal.remove(), 5000);
@@ -1557,7 +1805,7 @@ export class UI {
       const a = s.dir * 180 / Math.PI;
       const edge = Math.round(((a % 360) + 360) % 360 / 45) % 8;
       const pos = [['50%', '4%'], ['85%', '12%'], ['93%', '50%'], ['85%', '88%'], ['50%', '96%'], ['15%', '88%'], ['7%', '50%'], ['15%', '12%']][edge];
-      const d = el('div', { class: 'snd-arrow', style: { left: pos[0], top: pos[1], opacity: Math.max(0.25, s.vol) } }, '♪');
+      const d = el('div', { class: 'snd-arrow', style: { left: pos[0], top: pos[1], opacity: Math.max(0.25, s.vol) } }, svgIcon('music', 16));
       box.appendChild(d);
     }
   }
