@@ -112,3 +112,12 @@ vtt/
 - **Alinhar grade ao mapa**: Painel de grade → "Alinhar no mapa" (arraste o mapa; Alt+roda ou +/− muda a célula; setas ajustam 1 px, Shift 10; Enter conclui) ou "Detectar automaticamente" (procura a repetição das linhas no mapa e entra no ajuste fino).
 - **Névoa**: bordas suaves; memória do explorado em penumbra; *visão com luz plena + penumbra* (campo "Penumbra" do token); "cobrir" apaga o que foi revelado; uma pincelada é uma operação só; pincel, células inteiras, retângulo (arrastar ou 2 cliques) e polígono (clique no 1º vértice, Enter ou duplo clique fecha); encaixe na grade opcional.
 - **Interface**: dock de ferramentas flutuante à esquerda, barra de opções no topo, painel lateral recolhível em trilho de ícones (lembra o estado) e barra inferior; no celular o painel vira gaveta inferior. **Toda a interface usa ícones vetoriais SVG de traço fino** (`js/icons.js`, ~88 ícones estilo Lucide) — ferramentas, abas, botões de lista, menus de contexto, toasts e reações; no canvas, selos de condição, cadeado, portas e fonte de som também são desenhados como ícones vetoriais (campanhas antigas com emoji continuam funcionando).
+
+## Toque e controles (celular e PC)
+
+- **Toque**: 1 dedo arrasta o token (tremida de até 8 px não move) ou, no vazio, move o mapa; 2 dedos fazem pinça (zoom + movimento); toque longo no token abre o menu e no vazio dá ping (arrastar devagar não dispara); toque duplo no token abre a ficha dele (mestre) e fecha polígonos; toque no vazio desmarca. A folga do dedo para acertar tokens é de ~24 px.
+- **Seleção por área** no toque: botão ▭ do dock (ou tecla `B`); sem ele, arrastar o vazio move o mapa.
+- **Botões de zoom/ajuste/ajuda** flutuantes (canto inferior direito) e a janela **Atalhos e gestos** (`?` ou `F1`).
+- **PC**: roda dá zoom (Ctrl+roda = pinça do trackpad), botão do meio ou Espaço+arrastar move o mapa, botão direito abre o menu, `+` `−` `Home` para zoom/ajustar, Alt desliga o encaixe na grade.
+- Telas com recorte (iPhone/Android) respeitam as áreas seguras; em telas de toque os alvos têm ≥ 44 px e os campos 16 px (o iOS não dá zoom ao focar); o painel lateral vira gaveta inferior no celular.
+- Teste: `node tests/browser/touch.mjs` (emula um celular 390×844 com toque de verdade no Chromium).

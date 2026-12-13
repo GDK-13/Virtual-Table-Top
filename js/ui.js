@@ -184,6 +184,11 @@ export class UI {
     if (App.state.isHost) this.buildToolbar();
     this.buildSidePanel();
     this.buildBottomBar();
+    this.root.appendChild(el('div', { class: 'zoomctl' },
+      el('button', { class: 'tbtn', title: 'Aproximar (+)', 'aria-label': 'Aproximar', onclick: () => App.render.zoomAt(innerWidth / 2, innerHeight / 2, 1.25) }, svgIcon('plus')),
+      el('button', { class: 'tbtn', title: 'Afastar (−)', 'aria-label': 'Afastar', onclick: () => App.render.zoomAt(innerWidth / 2, innerHeight / 2, 0.8) }, '−'),
+      el('button', { class: 'tbtn', title: 'Ajustar o mapa à tela (Home)', 'aria-label': 'Ajustar à tela', onclick: () => App.render.fitMap() }, svgIcon('crosshair')),
+      el('button', { class: 'tbtn', title: 'Atalhos e gestos (?)', 'aria-label': 'Ajuda', onclick: () => this.helpDialog() }, svgIcon('helpcircle'))));
     this.root.appendChild(el('div', { id: 'toasts' }));
     this.root.appendChild(el('div', { id: 'sound-indicator' }));
     this.root.appendChild(el('div', { id: 'reactions-layer' }));
@@ -198,7 +203,7 @@ export class UI {
     const btn = (id, label, title, onclick, cls = '') => el('button', { id: `tool-${id}`, class: `tbtn ${cls}`, title, 'data-tip': title.replace(/\s*\(.*$/, ''), 'aria-label': title, onclick }, label);
     const setTool = (t) => {
       App.input.tool = t;
-      bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active'));
+      bar.querySelectorAll('.tbtn:not(.toggle)').forEach(b => b.classList.remove('active'));
       const map = { select: 'select', pan: 'pan', ruler: 'ruler', 'tpl-circle': 'tpl', 'tpl-cone': 'tpl', 'tpl-square': 'tpl', wall: 'wall', fog: 'fog', note: 'note' };
       const b = bar.querySelector(`#tool-${map[t] || t}`) || bar.querySelector(`#tool-${t}`);
       if (b) b.classList.add('active');
@@ -211,6 +216,7 @@ export class UI {
       btn('redo', svgIcon('redo'), 'Refazer (Ctrl+Shift+Z)', () => App.undo.redo()),
       el('span', { class: 'tsep' }),
       btn('select', svgIcon('select'), 'Selecionar / mover (arrasta tokens, clica portas)', () => setTool('select'), 'active'),
+      btn('box', '▭', 'Seleção por área (B) — no toque, arrastar o vazio move o mapa', () => App.input.setBoxSelect(!App.input.boxSelect), 'toggle'),
       btn('pan', svgIcon('pan'), 'Mover mapa (ou botão do meio / espaço + arrastar)', () => setTool('pan')),
       btn('ruler', svgIcon('ruler'), 'Régua (G alterna vértice/centro)', () => setTool('ruler')),
       btn('tpl', svgIcon('shapes'), 'Gabaritos de área', () => setTool('tpl-circle')),
@@ -429,6 +435,22 @@ export class UI {
     const ov = this.modal('Mapa da cena', el('div', { class: 'col' },
       el('p', { class: 'hint' }, 'PNG, JPG ou WebP. Acima de 4096 px é redimensionado automaticamente.'),
       file, status, remove));
+  }
+
+  helpDialog() {
+    const row = (k, d) => el('div', { class: 'help-row' }, el('kbd', {}, k), el('span', {}, d));
+    const sec = (title, rows) => el('div', { class: 'help-col' }, el('h4', {}, title), ...rows.map(r => row(r[0], r[1])));
+    const gm = App.state.isHost;
+    this.modal('Atalhos e gestos', el('div', { class: 'help-grid' },
+      sec('Toque (celular / tablet)', [
+        ['1 dedo', 'arrasta o token; no vazio, move o mapa'], ['2 dedos', 'pinça: zoom e movimento'],
+        ['Toque longo', 'no token: menu; no vazio: ping'], ['Toque duplo', gm ? 'no token: abre a ficha' : 'fecha polígono'],
+        ['Toque numa porta', 'abre / fecha'], ...(gm ? [['▭ no dock', 'seleção por área']] : [])]),
+      sec('Mouse e teclado', [
+        ['Roda', 'zoom (Ctrl+roda: pinça do trackpad)'], ['Botão do meio / Espaço+arrastar', 'move o mapa'], ['Botão direito', 'menu do token, da parede ou do mapa'],
+        ['+ / − / Home', 'zoom e ajustar à tela'], ['Alt ao arrastar', 'desliga o encaixe na grade'],
+        ...(gm ? [['Shift+clique', 'soma à seleção'], ['B', 'seleção por área'], ['Ctrl+Z / Ctrl+Y', 'desfazer / refazer'], ['Delete', 'exclui o selecionado'], ['1–4 / 0', 'toca / para sons do token'], ['Alt+1…9', 'marcadores de câmera'], ['G', 'régua: vértice ↔ centro'], ['Enter', 'fecha polígono (parede ou névoa)']] : [['G', 'régua: vértice ↔ centro']])]),
+    ));
   }
 
   // ---------- alinhar a grade ----------

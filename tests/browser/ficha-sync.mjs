@@ -26,8 +26,8 @@ await t('ficha: painel do jogador abre, edição de PV sincroniza barras no mest
   const bars = await until(async () => host.evaluate(() => {
     const r = App.state.campaign.players[0];
     const pv = (r.bars || []).find(b => b.title === 'PV'), pd = (r.bars || []).find(b => b.title === 'PD');
-    return r.sheet && pv && pd ? { pv: pv.current + '/' + pv.max, pd: pd.current + '/' + pd.max, sheet: !!r.sheet } : null;
-  }), 8000, 'ficha e barras chegarem ao mestre');
+    return r.sheet && pv && pd && pv.current === 9 ? { pv: pv.current + '/' + pv.max, pd: pd.current + '/' + pd.max, sheet: !!r.sheet } : null; // espera o -1 de PV chegar (antes pegava o estado inicial 10/10)
+  }), 8000, 'ficha e barras (PV 9) chegarem ao mestre');
   assert.ok(bars.sheet, 'ficha guardada no mestre');
   assert.equal(bars.pv, '9/10', 'PV 9/10');
   assert.equal(bars.pd, '10/10', 'PD 10/10');
@@ -79,7 +79,8 @@ await t('ficha: chip do jogador mostra o badge de ficha', async () => {
   assert.ok(flagA, 'badge no chip do próprio jogador');
 });
 
-await t('sem erros nas páginas durante todo o teste', async () => { assert.deepEqual(errs.filter(e => !/favicon|manifest/.test(e)), []); });
+// (fontes do Google falham offline: não é erro do app)
+await t('sem erros nas páginas durante todo o teste', async () => { assert.deepEqual(errs.filter(e => !/favicon|manifest|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/.test(e)), []); });
 
 console.log(`\n${ok} ok, ${fail} falhas`);
 await browser.close(); server.close(); process.exit(fail ? 1 : 0);

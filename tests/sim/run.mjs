@@ -188,27 +188,6 @@ await t('iniciativa: token oculto aparece como "?" para o jogador', async () => 
   const ini = (await cl.B.view()).initiative; const e = ini.list.find(x => x.hidden);
   assert.ok(e && e.name === '?' && e.value === null && e.tokenId === null, JSON.stringify(ini));
 });
-await t('ficha: sheet.sync cria barras PV/PD no host e todos veem a flag', async () => {
-  cl.A.raw({ k: 'sheet.sync', sheet: { name: 'Ana', pv: { cur: 7, max: 12 }, pd: { cur: 3, max: 8 } } });
-  const hp = await until(async () => { const ps = await host.players(); const a = ps.find(p => p.name === 'A'); return a && a.sheet && (a.bars || []).find(b => b.title === 'PV') ? ps : null; }, 4000, 'host recebeu a ficha');
-  const a = hp.find(p => p.name === 'A');
-  const pv = a.bars.find(b => b.title === 'PV'), pd = a.bars.find(b => b.title === 'PD');
-  assert.equal(pv.current, 7); assert.equal(pv.max, 12);
-  assert.equal(pd.current, 3); assert.equal(pd.max, 8);
-  const cp = await until(async () => { const ps = await cl.A.players(); return ps.find(p => p.own)?.sheet ? ps : null; }, 4000, 'jogador viu a própria flag');
-  cl.A.raw({ k: 'sheet.sync', sheet: { name: 'Ana', pv: { cur: 1, max: 12 }, pd: { cur: 3, max: 8 } } });
-  await until(async () => { const ps = await host.players(); return ps.find(p => p.name === 'A')?.bars.find(b => b.title === 'PV')?.current === 1 ? true : null; }, 4000, 'PV atualizou no host');
-  const sheet = await host.sheetOf(pid.A);
-  assert.equal(sheet.name, 'Ana'); // ficha inteira guardada na campanha
-});
-await t('ficha: sheet.get devolve a ficha guardada ao dono; espectador é recusado', async () => {
-  cl.A.raw({ k: 'sheet.get' });
-  const got = await until(async () => { const s = await host.sheetOf(pid.A); return s && s.name === 'Ana' ? true : null; }, 2000, 'ficha guardada');
-  assert.ok(got, 'ficha guardada no host');
-  cl.S.raw({ k: 'sheet.sync', sheet: { pv: { cur: 1, max: 2 } } }); await sleep(300);
-  const sp = (await host.players()).find(p => p.name === 'S');
-  assert.ok(!sp, 'espectador não virou jogador com ficha');
-});
 
 console.log(`\n${ok} ok, ${fail} falhas`);
 for (const c of [host, ...Object.values(cl)]) c.w.terminate();

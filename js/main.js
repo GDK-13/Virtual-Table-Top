@@ -1,7 +1,6 @@
 // main.js — inicialização e rotas (#/host, #/join/<id>, #/watch/<id>)
 import { App } from './util.js';
 import * as util from './util.js';
-import { svgIcon } from './icons.js';
 import * as storage from './storage.js';
 import { State, newCampaign } from './state.js';
 import { HostNet, ClientNet } from './net.js';
@@ -21,8 +20,6 @@ import { Fog } from './fog.js';
 import { Dice } from './dice.js';
 import { AudioEngine } from './audio.js';
 import { Spatial } from './spatial.js';
-import { AudioBridge } from './audiobridge.js';
-import { Ficha } from './ficha.js';
 
 class Main {
   constructor() {
@@ -30,7 +27,6 @@ class Main {
     App.storage = storage;
     App.main = this;
     this.role = null;
-    this.winId = util.uid('w'); // endereço desta janela para o painel de áudio desacoplado
   }
 
   async boot() {
@@ -150,9 +146,6 @@ class Main {
     App.dice = new Dice();
     App.audio = new AudioEngine(true);
     App.spatial = new Spatial(true);
-    App.audioBridge = new AudioBridge(); // painel de áudio em janela separada
-    App.audioBridge.start();
-    App.ficha = new Ficha(); // painel da ficha de personagem (jogador e mestre)
     App.input = new Input();
     // restaura faixas/efeitos da campanha
     for (const t of App.state.campaign.audio?.tracks || []) App.audio.tracks.push(t);
@@ -241,9 +234,6 @@ class Main {
     };
     // libera o áudio no clique (política de autoplay)
     App.spatial.spatialCtx().resume?.().catch?.(() => {});
-    App.audioBridge = new AudioBridge(); // painel de áudio em janela separada (papel jogador)
-    App.audioBridge.start();
-    App.ficha = new Ficha(); // ficha do jogador: salva aqui e sincroniza com o mestre
   }
 
   async manualJoin(name, role, offerCode) {
@@ -259,12 +249,12 @@ class Main {
     App.ui.buildTable();
     // barra de ferramentas mínima do jogador
     const bar = util.el('div', { class: 'toolbar player-tools dock' });
-    const mk = (tool, icon, title) => util.el('button', { class: `tbtn ${App.input.tool === tool ? 'active' : ''}`, 'data-t': tool, title, 'data-tip': title.replace(/\s*\(.*$/, ''), onclick: () => { App.input.tool = tool; bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active')); bar.querySelector(`[data-t="${tool}"]`)?.classList.add('active'); if (tool.startsWith('tpl')) App.ui._onTab('tpl'); } }, svgIcon(icon, 19));
+    const mk = (tool, label, title) => util.el('button', { class: `tbtn ${App.input.tool === tool ? 'active' : ''}`, 'data-t': tool, title, 'data-tip': title.replace(/\s*\(.*$/, ''), onclick: () => { App.input.tool = tool; bar.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active')); bar.querySelector(`[data-t="${tool}"]`)?.classList.add('active'); if (tool.startsWith('tpl')) App.ui._onTab('tpl'); } }, label);
     bar.append(
-      mk('select', 'select', 'Selecionar / mover'),
-      mk('pan', 'pan', 'Mover mapa'),
-      mk('ruler', 'ruler', 'Régua (G alterna vértice/centro)'),
-      mk('tpl-circle', 'shapes', 'Gabaritos de área'),
+      mk('select', '⬚', 'Selecionar / mover'),
+      mk('pan', '✥', 'Mover mapa'),
+      mk('ruler', '📏', 'Régua (G alterna vértice/centro)'),
+      mk('tpl-circle', '◎', 'Gabaritos de área'),
     );
     document.getElementById('ui').appendChild(bar);
     // ferramentas por aba
