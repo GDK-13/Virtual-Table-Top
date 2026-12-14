@@ -86,6 +86,8 @@ if (role === 'host') {
     hostLog() { return audioCtx.log; },
     stats: () => stats,
     parts() { return [...App.state.participants].map(([id, p]) => ({ id, name: p.name, role: p.role, connected: p.connected, playerId: p.playerId })); },
+    players() { return App.state.playersFor(null); },
+    sheetOf(playerId) { const p = App.state.campaign.players.find(x => x.id === playerId); return p && p.sheet; },
     addInitiative(ids) { App.initiative.gmAdd(ids); },
     async dbgAsset(connId, h) { const pp = part(connId); return { rec: !!(await App.storage.getAsset(h)), has: pp.assets.has(h), assets: [...pp.assets] }; },
   });
@@ -104,6 +106,7 @@ if (role === 'host') {
   Object.assign(api, {
     async join(role2 = 'player', asName = name) { send({ k: 'join', name: asName, role: role2, reconnectId: await App.state.clientReconnectId(), isMobile: false, audioReady: true }); },
     view: snap,
+    players() { return App.state.view.players; },
     raw(m) { send(m); },
     moveOwn(id, x, y) { send({ k: 'token.move', id, x, y }); },
     listenerSet(id) { send({ k: 'listener.set', id }); },

@@ -3,12 +3,13 @@ import { App, uid, deepClone } from './util.js';
 import { snapToken } from './grid.js';
 
 export const CONDITIONS = [
-  { icon: '💀', label: 'Morto' }, { icon: '☠️', label: 'Veneno' }, { icon: '💤', label: 'Sono' },
-  { icon: '🔥', label: 'Queimando' }, { icon: '❄️', label: 'Congelado' }, { icon: '⚡', label: 'Atordoado' },
-  { icon: '🩸', label: 'Sangrando' }, { icon: '🤢', label: 'Enjoado' }, { icon: '😱', label: 'Amedrontado' },
-  { icon: '🧿', label: 'Abençoado' }, { icon: '🪶', label: 'Leve' }, { icon: '⏳', label: 'Lento' },
-  { icon: '🚫', label: 'Sem ação' }, { icon: '🛡️', label: 'Escudo' }, { icon: '👁️', label: 'Invisível' },
+  { icon: 'skull', label: 'Morto' }, { icon: 'flask', label: 'Veneno' }, { icon: 'moon', label: 'Sono' },
+  { icon: 'flame', label: 'Queimando' }, { icon: 'snowflake', label: 'Congelado' }, { icon: 'zap', label: 'Atordoado' },
+  { icon: 'droplet', label: 'Sangrando' }, { icon: 'frown', label: 'Enjoado' }, { icon: 'ghost', label: 'Amedrontado' },
+  { icon: 'sparkles', label: 'Abençoado' }, { icon: 'feather', label: 'Leve' }, { icon: 'hourglass', label: 'Lento' },
+  { icon: 'ban', label: 'Sem ação' }, { icon: 'shield', label: 'Escudo' }, { icon: 'eye', label: 'Invisível' },
 ];
+// campanhas antigas gravaram emoji no campo icon; o desenho no canvas cai no texto quando o nome não existe
 
 export function newToken(x, y, proto = {}) {
   return {

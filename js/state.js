@@ -161,6 +161,7 @@ export class State {
       out.push({
         id: p.id, name: p.name, color: p.color, iconHash: p.iconHash || null,
         bars: (p.bars || []).filter(b => gmView || owner || b.show),
+        sheet: !!p.sheet, // só a existência: a ficha inteira só sai por sheet.data (dono) ou via mestre
         own: owner,
       });
     }
@@ -328,6 +329,18 @@ export class State {
         break;
       }
       case 'resource.update': { this.applyResourceUpdate(connId, part, msg); break; }
+      case 'sheet.sync': {
+        if (part.role === 'spectator') return this.reject(connId, 'espectador não tem ficha');
+        const rec = this.regByPart(part);
+        if (!rec) return;
+        if (!this.hostSheetSync(rec.id, msg.sheet)) this.reject(connId, 'ficha inválida ou grande demais');
+        break;
+      }
+      case 'sheet.get': {
+        const rec = this.regByPart(part);
+        if (rec) App.net.send(connId, { k: 'sheet.data', sheet: rec.sheet || null });
+        break;
+      }
       case 'listener.set': {
         const t = sc?.tokens.find(x => x.id === msg.tokenId);
         if (t && this.ownsToken(part, t)) { part.listenerToken = t.id; App.spatial?.touch?.(); }
@@ -425,6 +438,37 @@ export class State {
     }
     this.markDirty();
     this.broadcastPlayers();
+  }
+
+  // ---------- ficha de personagem (Ordem Paranormal; ver ficha/index.html) ----------
+  hostSheetSync(playerId, sheet) {
+    const rec = this.campaign.players.find(p => p.id === playerId);
+    if (!rec) return false;
+    const data = sanitizeSheet(sheet);
+    if (!data) return false;
+    const first = !rec.sheet;
+    rec.sheet = data;
+    this.applySheetBars(rec, data);
+    this.markDirty();
+    this.broadcastPlayers();
+    if (first) App.ui?.toast(`Ficha de ${rec.name} carregada — PV/PD das barras passam a seguir a ficha.`, 'ok', 6000);
+    return true;
+  }
+  applySheetBars(rec, sheet) {
+    const norm = (t) => String(t || '').trim().toLowerCase().replace(/\s+/g, '');
+    const sync = (key, cur, max, color) => {
+      if (!max && !cur) return; // ficha sem o valor: não cria barra
+      let b = (rec.bars || []).find(x => norm(x.title) === key);
+      if (!b) {
+        if ((rec.bars || []).length >= 4) { App.ui?.toast(`Limite de 4 barras: renomeie uma para "${key.toUpperCase()}" ou remova uma para a ficha de ${rec.name} sincronizar.`, 'warn', 9000); return; }
+        b = { id: uid('bar'), title: key.toUpperCase(), color, current: 0, max: 10, allowOver: false, show: true };
+        rec.bars.push(b);
+      }
+      b.max = Math.max(1, Math.round(+max || 10) || 10);
+      b.current = Math.max(0, Math.min(Math.round(+cur || 0), b.allowOver ? Infinity : b.max));
+    };
+    sync('pv', sheet.pv?.cur, sheet.pv?.max, '#e74c3c');
+    sync('pd', sheet.pd?.cur, sheet.pd?.max, '#3498db');
   }
 
   // ---------- ações do mestre (UI) ----------
@@ -576,6 +620,7 @@ export class State {
       case 'handout.show': App.handouts?.remoteShow(msg); break;
       case 'handout.close': App.handouts?.remoteClose(); break;
       case 'player.link': v.ownPlayerId = msg.playerId; break;
+      case 'sheet.data': App.ficha?.onHostSheet(msg.sheet); break;
       case 'action.reject': App.ui?.toast(`Ação negada: ${msg.reason}`, 'warn'); if (msg.reason.includes('token') || msg.reason.includes('parede')) App.ui?.resyncTokens(); break;
       case 'sys': App.ui?.toast(msg.text, 'info'); break;
       case 'reaction': App.ui?.showReaction(msg); break;
@@ -589,6 +634,24 @@ export class State {
 }
 
 const lerpPt = (a, b, t) => a + (b - a) * t;
+
+// ---------- ficha de personagem ----------
+// valida/normaliza a ficha que chega (janela do jogador ou arquivo .json exportado):
+// recusa acima de 256 KB; entre 64 e 256 KB o retrato (base64 pesado) sai da cópia
+// sincronizada — ele continua no navegador de quem preencheu
+export function sanitizeSheet(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  let s;
+  try { s = JSON.parse(JSON.stringify(data)); } catch (e) { return null; }
+  const size = () => JSON.stringify(s).length;
+  if (size() > 262144) return null;
+  if (size() > 65536) { s.portrait = ''; if (size() > 262144) return null; }
+  const num = (v) => { const n = Math.round(+v); return Number.isFinite(n) && n > 0 ? n : 0; };
+  s.pv = { cur: num(s.pv?.cur), max: num(s.pv?.max) };
+  s.pd = { cur: num(s.pd?.cur), max: num(s.pd?.max) };
+  if (s.name != null) s.name = String(s.name).slice(0, 60);
+  return s;
+}
 
 // visão de iniciativa segura para jogadores (espelha o filtro de Initiative.push)
 // o jogador vê a ordem, mas não nome, valor nem id de token que não seja plenamente visível (calculado na hora, não na inclusão)

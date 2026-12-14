@@ -12,6 +12,7 @@ export class AudioEngine {
     this.repeat = false;
     this.shuffle = false;
     this.volumes = { master: 0.9, music: 0.9, sfx: 0.9, monitor: 0.35 };
+    this.mutes = { master: false, music: false, sfx: false, monitor: false };
     this._els = [null, null];  // dois <audio> para crossfade
     this._activeEl = 0;
     this._capture = null;
@@ -47,34 +48,52 @@ export class AudioEngine {
     this.applyVolumes();
     if (this.transmitOn) App.net?.setRadioStream?.(this.msd.stream, App.state.campaign?.settings?.radioBitrate || 96000);
     this._meterData = new Uint8Array(this.analyser.frequencyBinCount);
+    // medidores por canal (o que sai no master + o que cada barramento está produzindo)
+    const mkMeter = (node) => { const an = ctx.createAnalyser(); an.fftSize = 256; node.connect(an); return { an, data: new Uint8Array(an.frequencyBinCount) }; };
+    this._meters = { master: { an: this.analyser, data: this._meterData }, music: mkMeter(this.musicGain), sfx: mkMeter(this.sfxGain) };
     return ctx;
   }
 
   applyVolumes() {
     if (!this.ctx) return;
-    this.master.gain.value = this.volumes.master;
-    this.musicGain.gain.value = this.volumes.music;
-    this.sfxGain.gain.value = this.volumes.sfx;
-    this.monitorGain.gain.value = this.volumes.monitor;
+    this.master.gain.value = this.mutes.master ? 0 : this.volumes.master;
+    this.musicGain.gain.value = this.mutes.music ? 0 : this.volumes.music;
+    this.sfxGain.gain.value = this.mutes.sfx ? 0 : this.volumes.sfx;
+    this.monitorGain.gain.value = this.mutes.monitor ? 0 : this.volumes.monitor;
   }
   setVolume(kind, v) {
     this.volumes[kind] = v;
     this.applyVolumes();
     App.ui?.refreshAudioState();
   }
+  setMute(kind, on) {
+    this.mutes[kind] = !!on;
+    this.applyVolumes();
+    App.ui?.syncAudioUI();
+  }
+  toggleMute(kind) { this.setMute(kind, !this.mutes[kind]); return this.mutes[kind]; }
+  resetMix() { // mixagem de fábrica
+    this.volumes = { master: 0.9, music: 0.9, sfx: 0.9, monitor: 0.35 };
+    this.mutes = { master: false, music: false, sfx: false, monitor: false };
+    this.applyVolumes();
+    App.ui?.syncAudioUI();
+  }
 
   // ---------- faixas (arquivos locais) ----------
   async addTrack(file) {
     const rec = await App.storage.putAsset(file, 'audio', { name: file.name });
-    this.tracks.push({ id: uid('tr'), name: file.name.replace(/\.[^.]+$/, ''), hash: rec.hash });
-    App.state.campaign.audio = App.state.campaign.audio || { tracks: [], sfx: [] };
-    App.state.campaign.audio.tracks = this.tracks.map(t => ({ id: t.id, name: t.name, hash: t.hash }));
-    App.state.markDirty();
-    App.ui?.refreshAudioPanel();
+    this.addTrackRef({ id: uid('tr'), name: file.name.replace(/\.[^.]+$/, ''), hash: rec.hash, vol: 1 });
+  }
+  // referência já gravada no IndexedDB (usada pelo painel em janela separada,
+  // que grava o asset pela própria conexão e manda só o registro)
+  addTrackRef(ref) {
+    this.tracks.push({ id: ref.id, name: ref.name, hash: ref.hash, vol: ref.vol ?? 1 });
+    this._persistAudio();
+    App.ui?.rebuildAudioList('tracks');
   }
   _persistAudio() { // lista de faixas e efeitos salva na campanha (excluir antes só valia até recarregar)
     App.state.campaign.audio = App.state.campaign.audio || { tracks: [], sfx: [] };
-    App.state.campaign.audio.tracks = this.tracks.map(t => ({ id: t.id, name: t.name, hash: t.hash }));
+    App.state.campaign.audio.tracks = this.tracks.map(t => ({ id: t.id, name: t.name, hash: t.hash, vol: t.vol ?? 1 }));
     App.state.campaign.audio.sfx = this.sfx.map(s => ({ id: s.id, name: s.name, hash: s.hash }));
     App.state.markDirty();
   }
@@ -86,6 +105,17 @@ export class AudioEngine {
   }
   removeSfx(id) { this.sfx = this.sfx.filter(x => x.id !== id); this._persistAudio(); }
   trackUrl(i) { return App.assets.getUrlSync(this.tracks[i].hash); }
+  setTrackVol(i, v) { // volume individual da faixa (se for a que está tocando, ajusta na hora)
+    const t = this.tracks[i]; if (!t) return;
+    t.vol = v;
+    this._persistAudio();
+    const elx = this._els[this._activeEl];
+    if (this.current === i && elx?._gain && this.ctx) {
+      elx._gain.gain.cancelScheduledValues(this.ctx.currentTime);
+      elx._gain.gain.setTargetAtTime(Math.max(0.0001, v), this.ctx.currentTime, 0.25);
+    }
+    App.ui?.syncAudioUI();
+  }
 
   async play(i) {
     const ctx = await this.ensureCtx();
@@ -103,6 +133,7 @@ export class AudioEngine {
     el.loop = this.repeat && this.tracks.length === 1;
     el.onended = () => { if (this.repeat || this.shuffle) this.next(); else this.broadcastState(); };
     const src = el._src || (el._src = this.ctx.createMediaElementSource(el));
+    const tv = Math.max(0.0001, this.tracks[i].vol ?? 1); // alvo do crossfade = volume da faixa
     if (!el._gain) { // a cadeia nasce com ganho (sem "estalo" de volume cheio no início)
       el._gain = this.ctx.createGain(); el._gain.gain.value = 0.0001;
       src.connect(el._gain); el._gain.connect(this.musicGain);
@@ -114,7 +145,7 @@ export class AudioEngine {
     try { await el.play(); } catch (e) {}
     const t = this.ctx.currentTime;
     el._gain.gain.setValueAtTime(0.0001, t);
-    el._gain.gain.linearRampToValueAtTime(1, t + 2); // fade in / crossfade 2 s
+    el._gain.gain.linearRampToValueAtTime(tv, t + 2); // fade in / crossfade 2 s
     if (prev && !prev.paused) {
       if (prev._gain) { prev._gain.gain.cancelScheduledValues(t); prev._gain.gain.setValueAtTime(prev._gain.gain.value, t); prev._gain.gain.linearRampToValueAtTime(0.0001, t + 2); }
       clearTimeout(prev._pauseT);
@@ -123,11 +154,20 @@ export class AudioEngine {
     this._activeEl = 1 - this._activeEl;
     this.current = i;
     this.broadcastState();
-    App.ui?.refreshAudioPanel();
+    App.ui?.syncAudioUI();
   }
-  pause() { const el = this._els[this._activeEl]; if (el) el.pause(); this.broadcastState(); }
-  resume() { const el = this._els[this._activeEl]; if (el) el.play().catch(() => {}); this.broadcastState(); }
+  pause() { const el = this._els[this._activeEl]; if (el) el.pause(); this.broadcastState(); App.ui?.syncAudioUI(); }
+  resume() { const el = this._els[this._activeEl]; if (el) el.play().catch(() => {}); this.broadcastState(); App.ui?.syncAudioUI(); }
   playing() { const el = this._els[this._activeEl]; return !!(el && !el.paused); }
+  setRepeat(b) { this.repeat = !!b; const elx = this._els[this._activeEl]; if (elx) elx.loop = this.repeat && this.tracks.length === 1; }
+  setShuffle(b) { this.shuffle = !!b; }
+  // progresso da faixa atual (para o painel em janela separada)
+  progress() {
+    const elx = this._els[this._activeEl];
+    if (!elx || !elx.src || !isFinite(elx.duration) || elx.duration <= 0) return null;
+    return { pos: elx.currentTime, dur: elx.duration };
+  }
+  levels() { return { master: this.levelOf('master'), music: this.levelOf('music'), sfx: this.levelOf('sfx') }; }
   pauseMusic() { if (this.playing()) { this._pausedByBreak = true; this.pause(); } } // usado pela pausa do intervalo
   resumeMusic() { if (this._pausedByBreak) { this._pausedByBreak = false; this.resume(); } } // só retoma o que o intervalo pausou
   next() {
@@ -142,11 +182,12 @@ export class AudioEngine {
   // ---------- efeitos ----------
   async addSfx(file) {
     const rec = await App.storage.putAsset(file, 'audio', { name: file.name });
-    this.sfx.push({ id: uid('sfx'), name: file.name.replace(/\.[^.]+$/, ''), hash: rec.hash });
-    App.state.campaign.audio = App.state.campaign.audio || { tracks: [], sfx: [] };
-    App.state.campaign.audio.sfx = this.sfx.map(s => ({ id: s.id, name: s.name, hash: s.hash }));
-    App.state.markDirty();
-    App.ui?.refreshAudioPanel();
+    this.addSfxRef({ id: uid('sfx'), name: file.name.replace(/\.[^.]+$/, ''), hash: rec.hash });
+  }
+  addSfxRef(ref) { // idem addTrackRef: registro de asset já gravado
+    this.sfx.push({ id: ref.id, name: ref.name, hash: ref.hash });
+    this._persistAudio();
+    App.ui?.rebuildAudioList('sfx');
   }
   async playSfx(id) {
     const ctx = await this.ensureCtx();
@@ -173,11 +214,11 @@ export class AudioEngine {
       this._captureSrc = ctx.createMediaStreamSource(stream);
       this._captureSrc.connect(this.captureGain);
       App.ui?.toast('Captura de aba ativa.', 'ok');
-      App.ui?.refreshAudioPanel();
+      App.ui?.syncAudioUI();
     } catch (e) { App.ui?.toast('Captura cancelada ou não suportada neste navegador.', 'warn'); }
   }
   stopCapture() {
-    if (this._capture) { this._capture.getTracks().forEach(t => t.stop()); this._capture = null; this._captureSrc?.disconnect(); App.ui?.refreshAudioPanel(); }
+    if (this._capture) { this._capture.getTracks().forEach(t => t.stop()); this._capture = null; this._captureSrc?.disconnect(); App.ui?.syncAudioUI(); }
   }
 
   // ---------- transmissão ----------
@@ -189,7 +230,7 @@ export class AudioEngine {
         else this.master.disconnect(this.msd);
       } catch (e) {}
       this.broadcastState();
-      App.ui?.refreshAudioPanel();
+      App.ui?.syncAudioUI();
     });
   }
   setBitrate(b) {
@@ -201,10 +242,14 @@ export class AudioEngine {
   broadcastState() { if (App.state.isHost) App.state.broadcast({ k: 'audio.state', transmit: this.transmitOn && this.playing(), track: this.tracks[this.current]?.name || null, capturing: !!this._capture }); }
   stateMsg() { return { k: 'audio.state', transmit: this.transmitOn && this.playing(), track: this.tracks[this.current]?.name || null, capturing: !!this._capture }; }
   level() {
-    if (!this.analyser) return 0;
-    this.analyser.getByteFrequencyData(this._meterData);
-    let sum = 0; for (const v of this._meterData) sum += v;
-    return sum / this._meterData.length / 255;
+    return this.levelOf('master');
+  }
+  levelOf(kind) { // medidor por canal: master = o que sai; music/sfx = produção do barramento
+    const m = this._meters?.[kind];
+    if (!m || !m.an || typeof m.an.getByteFrequencyData !== 'function') return 0;
+    m.an.getByteFrequencyData(m.data);
+    let sum = 0; for (const v of m.data) sum += v;
+    return (m.data.length ? sum / m.data.length : 0) / 255;
   }
   onSceneChange() { /* a rádio continua entre cenas */ }
 

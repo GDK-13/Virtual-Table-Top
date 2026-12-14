@@ -10,8 +10,6 @@ export class Input {
     this.tool = 'select';
     this.sub = { wallKind: 'wall', wallMode: 'line', fogShape: 'brush', fogReveal: true, brushCells: 1.5, fogSnap: true };
     this.gridAlign = null; // modo "alinhar grade": { drag }
-    this.boxSelect = false; // seleção por área (no toque, arrastar o vazio move o mapa)
-    this._lastTap = null; this._lpStart = null; this._lpAt = 0;
     this.pointers = new Map();
     this._space = false;
     this._draft = null;      // rascunho de parede/arco/poli/névoa/régua/gabarito
@@ -66,7 +64,6 @@ export class Input {
   _down(e) {
     e.preventDefault();
     document.body.classList.add('drawing');
-    this._downPt = { x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse', t: Date.now() };
     App.render.canvas.setPointerCapture?.(e.pointerId);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     clearTimeout(this._lpTimer);
@@ -74,14 +71,13 @@ export class Input {
       // pinça: encerra outros modos
       this._cancelDrafts();
       const [a, b] = [...this.pointers.values()];
-      clearTimeout(this._lpTimer); this._lpStart = null; this._drag = null; this._selRect = null; // 2º dedo: é pinça, não toque longo nem arrasto
       this._pinch = { d: dist(a.x, a.y, b.x, b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
       this._drag = null; this._selRect = null; this._pan = null;
       return;
     }
     const p = this.map(e);
     const mid = e.button === 1;
-    const tok = App.tokens.tokenAt(p.x, p.y, this._slop(e)); // calculado antes: o modo Ver como… também usa
+    const tok = App.tokens.tokenAt(p.x, p.y, 14); // calculado antes: o modo Ver como… também usa
     if (mid || this._space || this.tool === 'pan') { this._pan = { x: e.clientX, y: e.clientY }; return; }
     if (this.gridAlign && this.isGm()) { const g = this.grid(); this.gridAlign.drag = { x0: p.x, y0: p.y, ox: g.offX, oy: g.offY }; return; } // alinhar grade: arrastar move a grade
     if (this.blocked()) {
@@ -100,9 +96,7 @@ export class Input {
 
     // toque longo no vazio → ping | no token → menu
     if (e.pointerType !== 'mouse') {
-      this._lpStart = { x: e.clientX, y: e.clientY, id: e.pointerId };
       this._lpTimer = setTimeout(() => {
-        this._lpAt = Date.now(); this._lpStart = null;
         if (tok) { App.ui.tokenMenu(tok, e.clientX, e.clientY); this._lpFired = true; }
         else this._sendPing(p);
         if (this._drag) this._drag = null;
@@ -143,8 +137,6 @@ export class Input {
   _move(e) {
     const prev = this.pointers.get(e.pointerId);
     if (prev) { prev.x = e.clientX; prev.y = e.clientY; }
-    if (this._lpStart && e.pointerId === this._lpStart.id && dist(e.clientX, e.clientY, this._lpStart.x, this._lpStart.y) > 10) { clearTimeout(this._lpTimer); this._lpStart = null; } // arrastar devagar não vira toque longo
-    if (this._tapPan && dist(e.clientX, e.clientY, this._tapPan.x, this._tapPan.y) > 8) this._tapPan.moved = true;
     this._ptr = { x: e.clientX, y: e.clientY, touch: e.pointerType !== 'mouse' };
     if (this._pinch && this.pointers.size >= 2) {
       const [a, b] = [...this.pointers.values()];
@@ -171,12 +163,7 @@ export class Input {
     if (this.pointers.size < 2) this._pinch = null;
     if (cancel) { this._drag = null; this._selRect = null; this._draft = null; this._epDrag = null; App.render.dirty(); return; }
     const p = this.map(e);
-    if (e.pointerType !== 'mouse' && this._downPt && dist(e.clientX, e.clientY, this._downPt.x, this._downPt.y) < 14 && Date.now() - this._downPt.t < 400) { // um toque curto
-      const lt = this._lastTap;
-      if (lt && Date.now() - lt.t < 420 && dist(e.clientX, e.clientY, lt.x, lt.y) < 34) { this._lastTap = null; this._dbl(e); } // duplo toque = duplo clique (o navegador não dispara dblclick no toque)
-      else this._lastTap = { t: Date.now(), x: e.clientX, y: e.clientY };
-    }
-    if (this._pan) { this._pan = null; if (this._tapPan && !this._tapPan.moved && this.tool === 'select') App.tokens.select([]); this._tapPan = null; return; }
+    if (this._pan) { this._pan = null; return; }
     if (this.gridAlign?.drag) { this.gridAlign.drag = null; this._gridChanged(); return; }
     if (this._epDrag) return this._epEnd();
     if (this._drag) return this._dragEnd(p);
@@ -186,19 +173,13 @@ export class Input {
 
   _dbl(e) {
     const p = this.map(e);
-    if (this._draft?.type === 'poly' || this._draft?.type === 'fopoly') { this._finishPoly(); return; }
-    if (this.isGm() && this.tool === 'select' && !this._draft && !this.blocked()) { // duplo clique/toque num token abre a ficha dele
-      const tok = App.tokens.tokenAt(p.x, p.y, this._slop(e));
-      if (tok) { this._drag = null; App.ui.tokenDialog(tok); }
-    }
+    if (this._draft?.type === 'poly' || this._draft?.type === 'fopoly') this._finishPoly();
   }
 
   _contextMenu(e) {
     if (this.blocked()) return;
-    if (Date.now() - this._lpAt < 900) return; // o toque longo já abriu o menu (Android também dispara contextmenu)
-    clearTimeout(this._lpTimer);
     const p = this.map(e);
-    const tok = App.tokens.tokenAt(p.x, p.y, this._slop(e));
+    const tok = App.tokens.tokenAt(p.x, p.y, 14);
     if (tok) { App.ui.tokenMenu(tok, e.clientX, e.clientY); return; }
     if (this.isGm()) {
       const w = App.walls.wallAt(p, 12);
@@ -272,7 +253,7 @@ export class Input {
     }
     if (tok) {
       const selectable = this.isGm() ? true : (App.state.view.tokens.has(tok.id));
-      if (!selectable) { this._emptyDown(e, p); return; }
+      if (!selectable) { this._selRect = { a: p, b: p }; return; }
       if (this.isGm()) {
         if (e.shiftKey) { App.tokens.selected.has(tok.id) ? App.tokens.selected.delete(tok.id) : App.tokens.selected.add(tok.id); App.ui.refreshSelection(); return; }
         App.tokens.select([tok.id]);
@@ -309,18 +290,11 @@ export class Input {
       const w = App.walls.wallAt(p, 10);
       if (w) { App.ui.selectWall(w); return; }
     }
-    this._emptyDown(e, p);
-  }
-  _emptyDown(e, p) { // vazio: mouse faz seleção por área; toque move o mapa (seleção por área: botão ▭ ou tecla B)
-    if (e.pointerType !== 'mouse' && !this.boxSelect) { this._pan = { x: e.clientX, y: e.clientY }; this._tapPan = { x: e.clientX, y: e.clientY, moved: false }; return; }
     this._selRect = { a: p, b: p };
   }
-  setBoxSelect(on) { this.boxSelect = !!on; document.getElementById('tool-box')?.classList.toggle('active', this.boxSelect); App.ui?.toast(this.boxSelect ? 'Seleção por área ligada' : 'Seleção por área desligada', 'info', 1100); }
-  _slop(e) { return Math.max(10, ((e && e.pointerType && e.pointerType !== 'mouse') ? 24 : 10) / App.render.cam.zoom); } // folga do dedo em pixels da tela
 
   _dragMove(p, e) {
     const d = this._drag;
-    if (!d.moved) { const s = this._downPt; if (s && dist(e.clientX, e.clientY, s.x, s.y) < (s.touch ? 8 : 3)) return; } // tremida do dedo não move o token
     d.moved = true;
     const g = this.grid();
     let x = p.x, y = p.y;
@@ -594,11 +568,6 @@ export class Input {
       if (k === '-' || k === '_') { this._gridResize(-1, st > 1 ? 5 : 1); e.preventDefault(); return; }
     }
     if (e.code === 'Space') { this._space = true; e.preventDefault(); return; }
-    if (k === '?' || k === 'f1') { App.ui.helpDialog(); e.preventDefault(); return; }
-    if (k === 'home') { App.render.fitMap(); e.preventDefault(); return; }
-    if ((k === '+' || k === '=') && !e.ctrlKey && !e.metaKey) { App.render.zoomAt(innerWidth / 2, innerHeight / 2, 1.2); return; }
-    if ((k === '-' || k === '_') && !e.ctrlKey && !e.metaKey) { App.render.zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.2); return; }
-    if (k === 'b' && this.isGm() && !e.ctrlKey && !e.metaKey) { this.setBoxSelect(!this.boxSelect); return; }
     if (k === 'escape') {
       if (App.session?.viewAs) { App.session.setViewAs(null); return; }
       if (this._draft) { this._cancelDrafts(); return; }
